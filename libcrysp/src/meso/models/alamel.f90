@@ -26,7 +26,7 @@ module alamel
     character(*), parameter:: MOD_NAME = 'alamel'   !! Module name for easy logging.
 
     integer, parameter:: MODEL_STATE_SIZE = 1   !! deformation_gradient
-    integer, parameter:: CLUSTER_STATE_SIZE = 9 !! 3 own fields + 3 per relaxation, see [[relaxation_serialize]]
+    integer, parameter:: CLUSTER_STATE_SIZE = 8 !! 2 own fields + 3 per relaxation, see [[relaxation_serialize]]
 
     !> Cluster used by the ALAMEL model.
     type, extends(Cluster):: AlamelCluster
@@ -546,8 +546,7 @@ contains
 
         params(offset+1) = this%ind_basis_systems
         params(offset+2) = this%initial_boundary_normal
-        params(offset+3) = this%inverse_basis
-        offset = offset + 3
+        offset = offset + 2
         do i=1,2
             sub = this%relaxations(i)%serialize()
             params(offset+1:offset+size(sub)) = sub
@@ -567,11 +566,13 @@ contains
 
         this%ind_basis_systems = params(offset+1)
         this%initial_boundary_normal = params(offset+2)
-        this%inverse_basis = params(offset+3)
-        offset = offset + 3
+        offset = offset + 2
         do i=1,2
             call this%relaxations(i)%deserialize(params(offset+1:offset+3))
             offset = offset + 3
         end do
+
+        !needs grains (restored before deserialization) and the relaxations (restored above).
+        this%inverse_basis = invert(get_basis(this))
     end subroutine
 end module

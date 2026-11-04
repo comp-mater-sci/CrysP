@@ -23,7 +23,7 @@ module full_constraints_taylor
 
     character(*), parameter:: MOD_NAME = "full_constraints_taylor"
 
-    integer, parameter:: CLUSTER_STATE_SIZE = 2 !! ind_basis_systems, inverse_basis
+    integer, parameter:: CLUSTER_STATE_SIZE = 1 !! ind_basis_systems
 
     !> Cluster-specific state needed for full constraints Taylor simulations.
     !>
@@ -240,7 +240,6 @@ contains
         params(:offset) = base
 
         params(offset+1) = this%ind_basis_systems
-        params(offset+2) = this%inverse_basis
     end function
 
     subroutine taylor_cluster_deserialize(this, params)
@@ -253,6 +252,8 @@ contains
         call this%Cluster%deserialize(params(:offset))
 
         this%ind_basis_systems = params(offset+1)
-        this%inverse_basis = params(offset+2)
+        !Not serialized: simplex_solve keeps it equal to the inverse of the current basis. The grains, and with them the phase
+        !holding the Taylor coefficients, are restored before deserialization.
+        this%inverse_basis = invert(this%grains(1)%phase%model%taylor_coeffs(:,this%ind_basis_systems))
     end subroutine
 end module
