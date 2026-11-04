@@ -48,17 +48,21 @@ contains
                   n_overstressed, &             !Number of active slip systems in the grain
                   ind_overstressed_buffer(8)    !Buffer for the indices of the overstressed slip systems.
                                                 !Note that 8 is the theoretical maximum of active slip systems
-        real(DP):: overstress                   !Extent to which a particular slip system is overstressed and thus active
+        real(DP):: overstress, &                !Extent to which a particular slip system is overstressed and thus active
+                   crss(2, size(rss))
 
         character(*), parameter:: PROC_NAME = 'detect_taylor_ambiguity'
 
         !Determine if taylor ambiguity may be occuring. While we are iterating over the slip systems, might as well prepare for
         !resolving it
+        stat = grain_%phase%model%get_crss(grain_%hardening_state, crss)
+        if (failed(stat)) return
+
         n_overstressed = 0
         n_active = 0
         do i = 1, size(grain_%phase%model%taylor_coeffs, 2)
             !Overstress is the difference between the resolved shear stress and critical resolved shear stress on a system.
-            overstress = merge(rss(i)-grain_%hardening_state%crss(1, i), -rss(i)-grain_%hardening_state%crss(2, i), rss(i)>0._DP)
+            overstress = merge(rss(i)-crss(1, i), -rss(i)-crss(2, i), rss(i)>0._DP)
             !Overstress should never exceed 0 because then the solution found by simplex is not optimal.
             if (abs(overstress) < TOLERANCE) then
                 n_overstressed = n_overstressed+1

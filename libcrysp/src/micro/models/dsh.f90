@@ -30,7 +30,7 @@ module dsh
     character(*), parameter:: MOD_NAME = 'dsh'
 
     integer, parameter:: MODEL_STATE_SIZE = 22
-    integer, parameter:: HARDENING_STATE_SIZE = 32 !! rhocb + 5 per cell block boundary + activecbb
+    integer, parameter:: HARDENING_STATE_SIZE = 33 !! rhocb + 5 per cell block boundary + activecbb + crss
 
     real(DP), parameter:: MINFRAC = 2.0D-5,   &     !! See B. Peeters: Multiscale modelling of the induced plastic anisotropy in IF steel during sheet forming (PhD thesis). NOTE original was 2.0D-3. Set to 2.0D-5 because the
                                                      !! original value was problematic for very small time increments
@@ -52,6 +52,7 @@ module dsh
         real(DP)                   :: RHOcb = 0._DP
         type(CBBtype), dimension(6):: CBB
         integer, dimension(2)      :: ActiveCBB = 0
+        real(DP), dimension(2, 24) :: crss = 0._DP !! CRSS in positive and negative slip direction. Only BCC24 is supported.
     contains
         procedure:: serialize => dsh_state_serialize
         procedure:: deserialize => dsh_state_deserialize
@@ -84,6 +85,7 @@ module dsh
         real(DP), dimension(24, 6):: effslashb    = 0._DP
         real(DP), dimension(24, 6):: alfa_G_b_eff = 0._DP
     contains
+        procedure:: get_crss => dsh_get_crss
         procedure:: deform                      => dsh_deform              !! Inherited from ConstitutiveModel
         procedure, nopass:: make_hardening_state => dsh_make_state
         procedure:: init_hardening_state => dsh_init_state
@@ -278,7 +280,10 @@ contains
         desc%element_state = [desc%element_state, &
                               StateDescriptor("Active CBBs", &
                                               "Indices of the currently active cell block boundaries.", &
-                                              TYPE_INTEGER, 1)]
+                                              TYPE_INTEGER, 1), &
+                              StateDescriptor("CRSS", &
+                                              "Critical resolved shear stress on each slip system", &
+                                              TYPE_REAL, 2)]
     end function
 
     !> Convert a generic HardeningState to a pointer to a DSHState object
@@ -355,25 +360,41 @@ contains
     end function
 
     !> Initialize the hardening state for a DSH grain.
-    subroutine dsh_init_state(this, state)
+    function dsh_init_state(this, state) result(stat)
         class(ConstitutiveModelDSH), intent(in):: this
-        class(HardeningState), intent(out):: state
+        class(HardeningState), target, intent(out):: state
+        type(Status):: stat
 
-        call this%ConstitutiveModel%init_hardening_state(state)
+        type(DSHState), pointer:: state_ptr
 
-        select type (state)
-            type is (DSHState)
-                state%RHOcb            = MINFRAC * (this%I)**2 / (this%R)**2  ! Minfrac*rho_cb_sat
-                state%CBB%RHOwd        = this%RHOwdMIN
-                state%CBB%RHOwp        = 0._DP
-                state%CBB%RHOwdHOM     = this%RHOwdMIN
-                state%CBB%accGAMMA_new = 0._DP
-                state%CBB%RHOwd_ini    = this%RHOwdMIN
-                state%ActiveCBB        = 0
+        stat = to_dsh_state(state, state_ptr)
+        if (failed(stat)) return
 
-                call this%update_crss(state)
-        end select
-    end subroutine
+        state_ptr%RHOcb            = MINFRAC * (this%I)**2 / (this%R)**2  ! Minfrac*rho_cb_sat
+        state_ptr%CBB%RHOwd        = this%RHOwdMIN
+        state_ptr%CBB%RHOwp        = 0._DP
+        state_ptr%CBB%RHOwdHOM     = this%RHOwdMIN
+        state_ptr%CBB%accGAMMA_new = 0._DP
+        state_ptr%CBB%RHOwd_ini    = this%RHOwdMIN
+        state_ptr%ActiveCBB        = 0
+
+        call this%update_crss(state_ptr)
+    end function
+
+    !> See [[ConstitutiveModel:get_crss]]
+    function dsh_get_crss(this, hard_stat, crss) result(stat)
+        class(ConstitutiveModelDSH), intent(in):: this
+        class(HardeningState), target, intent(in):: hard_stat
+        real(DP), dimension(2, size(this%taylor_coeffs, 2)), intent(out):: crss
+        type(Status):: stat
+
+        type(DSHState), pointer:: state_ptr
+
+        stat = to_dsh_state(hard_stat, state_ptr)
+        if (failed(stat)) return
+
+        crss = state_ptr%crss
+    end function
 
     !> See cm_deform
     function dsh_deform(this, state, time, slip_rates) result(stat)
@@ -650,6 +671,7 @@ contains
             offset = offset + 5
         end do
         params(offset+1) = this%activecbb
+        params(offset+2) = this%crss
     end function
 
     subroutine dsh_state_deserialize(this, params)
@@ -674,5 +696,6 @@ contains
             offset = offset + 5
         end do
         this%activecbb = params(offset+1)
+        this%crss = params(offset+2)
     end subroutine
 end module

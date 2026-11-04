@@ -123,7 +123,8 @@ contains
 
         real(DP), dimension(size(cluster_%grains(1)%phase%model%taylor_coeffs, 2)):: slip_rates, &
                                                                      rss
-        real(DP), dimension(5):: stress_cluster
+        real(DP):: stress_cluster(5), &
+                   crss(2,size(rss))
         type(TaylorCluster), pointer:: cluster_ptr
 
         stress = 0._DP
@@ -132,9 +133,12 @@ contains
         if (failed(stat)) return
 
         associate (grain_ => cluster_ptr%grains(1))
+            stat = grain_%phase%model%get_crss(grain_%hardening_state, crss)
+            if (failed(stat)) return
+
             stat = simplex_solve(grain_%phase%model%taylor_coeffs, &
                                  tensor_to_deviatoric(v_grad .toframe. grain_%orientation), &
-                                 grain_%hardening_state%crss, &
+                                 crss, &
                                  cluster_ptr%inverse_basis, &
                                  cluster_ptr%ind_basis_systems, &
                                  slip_rates, &
@@ -163,7 +167,8 @@ contains
         real(DP):: stress_cluster(5), &
                    imposed_strain_rate(5), &
                    lattice_spin(3,3), &
-                   v_grad_grain(3,3)
+                   v_grad_grain(3,3), &
+                   crss(2,size(rss))
         integer, dimension(:), allocatable:: ind_active_slip_systems
         type(TaylorCluster), pointer:: cluster_ptr
 
@@ -174,6 +179,8 @@ contains
         if (failed(stat)) return
 
         associate(grain_=>cluster_ptr%grains(1))
+            stat = grain_%phase%model%get_crss(grain_%hardening_state, crss)
+            if (failed(stat)) return
 
             n_systems = size(grain_%phase%model%taylor_coeffs, 2)
 
@@ -181,7 +188,7 @@ contains
 
             stat = simplex_solve(grain_%phase%model%taylor_coeffs, &
                                  imposed_strain_rate, &
-                                 grain_%hardening_state%crss, &
+                                 crss, &
                                  cluster_ptr%inverse_basis, &
                                  cluster_ptr%ind_basis_systems, &
                                  slip_rates, &

@@ -202,7 +202,8 @@ contains
             call phases(i)%model%init(miller_indices, phase_data(i)%model%parameters)
 
             initial_state = phases(i)%model%make_hardening_state()
-            call phases(i)%model%init_hardening_state(initial_state)
+            stat = phases(i)%model%init_hardening_state(initial_state)
+            if (failed(stat)) return
 
             do k = 1, size(phase_data(i)%orientations, 2)
                 !assignment of orientation needed for gfortran

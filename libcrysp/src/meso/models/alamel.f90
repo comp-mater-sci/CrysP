@@ -159,7 +159,7 @@ contains
         integer:: i
 
         do i = 1, size(cluster_%grains)
-            n_systems(i) = size(cluster_%grains(i)%hardening_state%crss, 2)
+            n_systems(i) = size(cluster_%grains(i)%phase%model%taylor_coeffs, 2)
         end do
     end function
 
@@ -222,16 +222,25 @@ contains
     end function
 
     !> Assemble the CRSS of the individual grains and relaxations into a single matrix.
-    pure function get_crss(alamel_cluster) result(crss)
+    !> Not pure: the CRSS getters of the constitutive models are dynamically dispatched and not pure.
+    function get_crss(alamel_cluster, crss) result(stat)
         type(AlamelCluster), intent(in):: alamel_cluster
-        real(DP), dimension(2, total_systems(alamel_cluster)):: crss
+        real(DP), dimension(2, total_systems(alamel_cluster)), intent(out):: crss
+        type(Status):: stat
 
-        integer:: n_systems(2)
+        integer:: n_systems(2), &
+                  i, &
+                  offset
 
         n_systems = get_n_systems(alamel_cluster)
 
-        crss(:,1:n_systems(1)) = alamel_cluster%grains(1)%hardening_state%crss
-        crss(:, n_systems(1)+1:sum(n_systems)) = alamel_cluster%grains(2)%hardening_state%crss
+        do i=1,2
+            offset = n_systems(1) * (i-1)
+            associate (gr => alamel_cluster%grains(i))
+                stat = gr%phase%model%get_crss(gr%hardening_state, crss(:,offset+1:offset+n_systems(i)))
+            end associate
+            if (failed(stat)) return
+        end do
         crss(:, sum(n_systems)+1:) = 0._DP
     end function
 
@@ -245,7 +254,8 @@ contains
 
         real(DP), dimension(total_systems(cluster_)):: slip_rates, &
                                                        rss
-        real(DP), dimension(10):: stress_cluster
+        real(DP):: stress_cluster(10), &
+                   crss(2,total_systems(cluster_))
         type(AlamelCluster), pointer:: cluster_ptr
 
         stress = 0._DP
@@ -253,10 +263,12 @@ contains
         !Convert to type AlamelCluster to gain access to model-specific fields
         stat = to_alamel_cluster(cluster_, cluster_ptr)
         if (failed(stat)) return
+        stat = get_crss(cluster_ptr, crss)
+        if (failed(stat)) return
 
         stat = simplex_solve(get_taylor_coeffs(cluster_ptr), &
                              calc_imposed_strain_rate(cluster_ptr, v_grad), &
-                             get_crss(cluster_ptr), &
+                             crss, &
                              cluster_ptr%inverse_basis, &
                              cluster_ptr%ind_basis_systems, &
                              slip_rates, &
@@ -299,7 +311,8 @@ contains
                    deformation_relax(5), &
                    v_grad_relax(3,3), &
                    v_grad_grain(3,3), &
-                   stress_grain(3,3)
+                   stress_grain(3,3), &
+                   crss(2,total_systems(cluster_))
         integer::  i, j, &
                    n_systems(2), &
                    n_active_simplex, &
@@ -316,6 +329,8 @@ contains
 
         stat = to_alamel_cluster(cluster_, cluster_ptr)
         if (failed(stat)) return
+        stat = get_crss(cluster_ptr, crss)
+        if (failed(stat)) return
 
         n_systems = get_n_systems(cluster_)
         offset_relaxations = sum(n_systems)
@@ -326,7 +341,7 @@ contains
 
         stat = simplex_solve(taylor_coeffs, &
                              imposed_strain_rate, &
-                             get_crss(cluster_ptr), &
+                             crss, &
                              cluster_ptr%inverse_basis, &
                              cluster_ptr%ind_basis_systems, &
                              slip_rates, &

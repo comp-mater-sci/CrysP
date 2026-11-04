@@ -25,6 +25,7 @@ module swift
     contains
         procedure:: describe => swift_describe
         procedure:: init                   => swift_init                !! Inherited from [[ConstitutiveModel]]
+        procedure:: get_crss => swift_get_crss
         procedure:: deform                 => swift_deform              !! Inherited from [[ConstitutiveModel]]
         procedure, nopass:: make_hardening_state => swift_make_state
         procedure:: init_hardening_state => swift_init_state
@@ -66,6 +67,9 @@ contains
         desc%element_state = [desc%element_state, &
                               StateDescriptor("Total slip", &
                                               "Sum of total slip across all slip systems", &
+                                              TYPE_REAL, 0), &
+                              StateDescriptor("CRSS", &
+                                              "Critical resolved shear stress applied to all slip systems", &
                                               TYPE_REAL, 0)]
 
     end function
@@ -85,6 +89,21 @@ contains
         this%n      = params(3)
         this%k = crss0 / (this%gamma0**this%n)
     end subroutine
+
+    !> See [[ConstitutiveModel:get_crss]]
+    function swift_get_crss(this, hard_stat, crss) result(stat)
+        class(ConstitutiveModelSwift), intent(in):: this
+        class(HardeningState), target, intent(in):: hard_stat
+        real(DP), dimension(2, size(this%taylor_coeffs, 2)), intent(out):: crss
+        type(Status):: stat
+
+        type(IsotropicState), pointer:: state_ptr
+
+        stat = to_isotropic_state(hard_stat, state_ptr)
+        if (failed(stat)) return
+
+        crss = state_ptr%crss
+    end function
 
     !> See [[ConstitutiveModel:deform]]
     function swift_deform(this, state, time, slip_rates) result(stat)
@@ -110,13 +129,19 @@ contains
         allocate(IsotropicState::state)
     end function
 
-    subroutine swift_init_state(this, state)
+    !> See [[ConstitutiveModel:init_hardening_state]]
+    function swift_init_state(this, state) result(stat)
         class(ConstitutiveModelSwift), intent(in):: this
-        class(HardeningState), intent(out):: state
+        class(HardeningState), target, intent(out):: state
+        type(Status):: stat
 
-        call this%ConstitutiveModel%init_hardening_state(state)
-        state%crss = this%k * (this%gamma0**this%n)
-    end subroutine
+        type(IsotropicState), pointer:: state_ptr
+
+        stat = to_isotropic_state(state, state_ptr)
+        if (failed(stat)) return
+
+        state_ptr%crss = this%k * (this%gamma0**this%n)
+    end function
 
     function swift_serialize(this) result(params)
         class(ConstitutiveModelSwift), target, intent(in):: this

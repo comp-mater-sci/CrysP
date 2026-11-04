@@ -13,11 +13,12 @@ module crysp_isotropic_state
 
     character(*), parameter:: MOD_NAME = 'isotropic_state'
 
-    integer, parameter:: STATE_SIZE = 1
+    integer, parameter:: STATE_SIZE = 2
 
     !> Hardening state used by many simple isotropic hardening models
     type, extends(HardeningState):: IsotropicState
         real(DP):: total_slip = 0._DP !! Sum of all the slip on all the slip systems of the grain.
+        real(DP):: crss = 0._DP       !! Critical resolved shear stress, identical on all slip systems and in both slip directions.
     contains
         procedure:: serialize => isotropic_state_serialize
         procedure:: deserialize => isotropic_state_deserialize
@@ -48,27 +49,17 @@ contains
         class(IsotropicState), target, intent(in):: this
         type(Parameter), dimension(:), allocatable:: params
 
-        integer:: offset
-        type(Parameter), dimension(:), allocatable:: base
+        allocate(params(STATE_SIZE))
 
-        base = this%HardeningState%serialize()
-        offset = size(base)
-
-        allocate(params(offset+STATE_SIZE))
-        params(:offset) = base
-
-        params(offset+1) = serialize(this%total_slip)
+        params(1) = serialize(this%total_slip)
+        params(2) = serialize(this%crss)
     end function
 
     subroutine isotropic_state_deserialize(this, params)
         class(IsotropicState), target, intent(inout):: this
         type(Parameter), dimension(:), intent(in):: params
 
-        integer:: offset
-
-        offset = size(params)-STATE_SIZE
-        call this%HardeningState%deserialize(params(:offset))
-
-        this%total_slip = params(offset+1)
+        this%total_slip = params(1)
+        this%crss = params(2)
     end subroutine
 end module
