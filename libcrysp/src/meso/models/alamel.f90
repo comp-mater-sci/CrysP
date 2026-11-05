@@ -35,7 +35,6 @@ module alamel
                                                                     0, 1, 0], shape(RELAXATIONS))
 
     type:: Relaxation
-        integer:: type    !< Type of the relaxation (see paper Van Houtte et. al.)
         real(DP), dimension(10):: taylor_coeffs  ! Defined in this way due to the structure of taylor_coeffs in
         real(DP), dimension(6):: spin_coeffs  ! Defined in this way to be consistent with taylor_coeffs
     end type
