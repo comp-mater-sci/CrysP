@@ -154,7 +154,7 @@ typedef struct {
 /* A grain. */
 typedef struct {
     CryspConstitutiveModel *phase;            /* The element of the material's phases backing this grain. */
-    double                  orientation[3][3];
+    double                  orientation[3];
     double                  stress_increment;
     CryspHardeningState     hardening_state;
 } CryspGrain;
