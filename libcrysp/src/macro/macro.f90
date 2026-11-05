@@ -13,7 +13,6 @@
 module macro
     use base_defs
     use math_utils
-    use crysp_cluster
     use meso
     use crysp_micro
     use incrementation

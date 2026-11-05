@@ -11,7 +11,6 @@
 
 module meso
     use base_defs
-    use crysp_cluster
     use crysp_meso_model
     use crysp_grain
     use crysp_model
@@ -54,7 +53,7 @@ module meso
         module function meso_init(model_data, grains, model, clusters) result(stat)
             type(ModelData), intent(in):: model_data                               !! ID of the model to be initialized. Must exist in the enum defined in this module.
             type(Grain), dimension(:), intent(in):: grains  !! Initialized grains to be distributed among the clusters.
-            class(MesoModel), allocatable, intent(out):: model                !! The initialized mesoscopic model.
+            class(MesoModel), allocatable, target, intent(out):: model                !! The initialized mesoscopic model.
             class(Cluster), dimension(:), allocatable, intent(out):: clusters !! Initialized clusters which form the unit of
                                                                               !! simulation at the mesoscopic level.
             type(Status):: stat                                               !! `CRYSP_OK`, or `CRYSP_ERR_VAL` if the model ID is unknown.

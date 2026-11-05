@@ -6,7 +6,6 @@ module full_constraints_taylor
     use base_defs
     use math_utils
     use conversions
-    use crysp_cluster
     use crysp_status
     use taylor_ambiguity
     use crysp_micro
@@ -41,7 +40,7 @@ module full_constraints_taylor
     type, extends(MesoModel):: TaylorModel
     contains
         procedure:: describe => fctaylor_describe
-        procedure, nopass:: make_cluster => fctaylor_make_cluster
+        procedure:: make_cluster => fctaylor_make_cluster
         procedure:: init       => fctaylor_init       !! Inherited from [[MesoModel]]
         procedure:: get_stress => fctaylor_get_stress !! Inherited from [[MesoModel]]
         procedure:: apply_step => fctaylor_deform     !! Inherited from [[MesoModel]]
@@ -60,10 +59,12 @@ contains
         desc%description = "Each grain is forced to deform exactly like the material as a whole."
     end function
 
-    function fctaylor_make_cluster() result(clstr)
+    function fctaylor_make_cluster(this) result(clstr)
+        class(TaylorModel), target, intent(in):: this
         class(Cluster), allocatable:: clstr
 
         allocate(TaylorCluster:: clstr)
+        clstr%model => this
     end function
 
     !> Convert the type of a provided generic cluster to TaylorCluster
@@ -89,7 +90,7 @@ contains
 
     !> See [[MesoModel:Init]]
     subroutine fctaylor_init(this, grains, params, clusters)
-        class(TaylorModel), intent(inout):: this
+        class(TaylorModel), target, intent(inout):: this
         type(Grain), dimension(:), intent(in):: grains
         type(Parameter), dimension(:), intent(in):: params
         class(Cluster), dimension(:), allocatable, intent(out):: clusters
@@ -103,6 +104,7 @@ contains
         select type (clusters)
             type is (TaylorCluster)
                 do i = 1, size(clusters)
+                    clusters(i)%model => this
                     clusters(i)%grains = [grains(i)]
                     clusters(i)%weight = 1._DP
                     !Per grain: phases may differ in slip system set, so neither the basis nor the number of systems is shared.
@@ -115,7 +117,7 @@ contains
 
     !> See [[MesoModel:get_stress]]
     function fctaylor_get_stress(this, cluster_, v_grad, stress) result(stat)
-        class(TaylorModel), intent(in):: this
+        class(TaylorModel), target, intent(in):: this
         class(Cluster), target, intent(inout):: cluster_
         real(DP), dimension(3, 3), intent(in):: v_grad
         real(DP), dimension(3, 3), intent(out):: stress
@@ -152,7 +154,7 @@ contains
 
     !> See [[MesoModel:apply_step]]
     function fctaylor_deform(this, cluster_, velocity_gradient, time, stress, slip) result(stat)
-        class(TaylorModel), intent(in):: this
+        class(TaylorModel), target, intent(in):: this
         class(Cluster), target, intent(inout):: cluster_
         real(DP), dimension(3,3), intent(in):: velocity_gradient
         real(DP), intent(in):: time

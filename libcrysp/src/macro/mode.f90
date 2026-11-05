@@ -3,7 +3,6 @@ module mode
     use iso_c_binding
     use base_defs
     use conversions
-    use crysp_cluster
     use omp_lib
     use meso
     use crysp_status

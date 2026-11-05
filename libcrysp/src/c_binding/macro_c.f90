@@ -121,7 +121,8 @@ contains
             mat%phases(i)%model = phases_ptr(i)
         end do
 
-        allocate(mat%clusters(size(clusters_ptr)), mold=mat%meso_model%make_cluster())
+        !Sourced rather than molded, so every cluster comes out of make_cluster pointing at mat%meso_model.
+        allocate(mat%clusters(size(clusters_ptr)), source=mat%meso_model%make_cluster())
         do i = 1, size(clusters_ptr)
             call c_f_pointer(clusters_ptr(i)%grains, grains_ptr, [int(clusters_ptr(i)%n_grains)])
             allocate(mat%clusters(i)%grains(size(grains_ptr)))
