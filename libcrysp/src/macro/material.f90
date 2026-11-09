@@ -1,6 +1,5 @@
 module crysp_material
     use base_defs
-    use conversions, only: rad_to_deg, rotation_matrix_to_euler_angles
     use crysp_constitutive_model
     use meso
 
@@ -26,7 +25,7 @@ contains
     !> phase.
     function material_get_texture(this) result(texture)
         class(Material), intent(in):: this
-        integer, dimension(:,:), allocatable:: texture
+        real(DP), dimension(:,:,:), allocatable:: texture
 
         integer:: i, j, n
 
@@ -34,7 +33,7 @@ contains
         do i = 1, size(this%clusters)
             n = n + size(this%clusters(i)%grains)
         end do
-        allocate(texture(3,n))
+        allocate(texture(3,3,n))
 
         n = 0
         do i = 1, size(this%clusters)
@@ -42,7 +41,7 @@ contains
                 do j = 1, size(grains)
                     !A grain orientation is a proper rotation by construction, so the cheap conversion applies: this is called
                     !once per grain per increment, where a polar decomposition would dominate the cost.
-                    texture(:,n+j) = nint(rad_to_deg(rotation_matrix_to_euler_angles(grains(j)%orientation)))
+                    texture(:,:,n+j) = grains(j)%orientation
                 end do
                 n = n + size(grains)
             end associate

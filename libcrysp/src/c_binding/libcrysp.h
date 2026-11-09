@@ -177,6 +177,11 @@ typedef struct {
     CryspCluster           *clusters;    /* List of n_clusters. */
 } CryspMaterial;
 
+typedef struct {
+    int grain_index;
+    double orientation[3];
+} CryspTextureUpdate;
+
 /* One increment of a deformation. */
 typedef struct {
     double velocity_gradient[3][3];
@@ -186,8 +191,8 @@ typedef struct {
     double vm_strain;
     double stress[3][3];
     double taylor_factor;
-    int    n_grains;
-    int   *texture;                    /* 3 x n_grains: Euler angles in degrees. */
+    int    n_texture_updates;
+    CryspTextureUpdate *texture_updates;        /* n_texture_updates: Euler angles in degrees. */
 } CryspIncrement;
 
 /* *descs is a list of *n_systems descriptors. They own nothing, so the list is released with free() alone. */

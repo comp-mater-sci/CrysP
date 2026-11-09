@@ -12,19 +12,29 @@ module deformation
     public:: deform
 contains
 
-    function deform(mat, velocity_gradient, target_vm_strain, increments, target_stress_mode) result(stat)
+    function deform(mat, velocity_gradient, target_vm_strain, increments, target_stress_mode, reference_texture) result(stat)
         type(Material), target, intent(inout)::        mat
         real(DP), dimension(3,3), intent(in)::         velocity_gradient
         real(DP), intent(in)::                         target_vm_strain
         type(Increment), dimension(:), allocatable, intent(out):: increments
         real(DP), dimension(5), intent(in), optional:: target_stress_mode
+        real(DP), dimension(:,:,:), intent(inout), optional:: reference_texture !! Stress driven deformations may call deform many
+                                                                                 !! times with small total increments.
+                                                                                 !! Therefore, the reference texture
+                                                                                 !! for calculating texture evolution may drift
+                                                                                 !! significantly from the current material texture.
+                                                                                 !! Easiest solution is to track the reference texture
+                                                                                 !! separately from the material texture.
         type(Status):: stat                            !! `CRYSP_OK`, or the first failure reported by any cluster.
 
+        real(DP), parameter:: MAX_MISORIENTATION = 1._DP * PI / 180._DP  !! Misorientation in radians that triggers a report.
         real(DP), parameter:: MIN_T_INC =  10 * TOLERANCE !! Minimal time increment. As small as possible because hardening can be very
                                                           !! fast at low strains but still far enough from TOLERANCE to avoid roundoff problems in the constitutive models
 
         integer:: i, j, &
-                  prob_rem_incs
+                  prob_rem_incs, &
+                  n_grains
+        integer, allocatable:: ind_texture_updates(:)
         logical:: any_failed
         type(Status):: first_failure, &
                        cluster_stat
@@ -46,6 +56,9 @@ contains
                    inc_corr, &                   !Correction on the increment to get the desired accuarcy
                    max_t_inc, &
                    stress_mode_deviation(5)
+        real(DP), allocatable:: ref_texture(:,:,:), &
+                                cur_texture(:,:,:)
+        type(TextureUpdate), dimension(:), allocatable:: texture_updates
         type(IncrementFactory):: incs
 
         !Limit time increment so that maximum change in deformation gradient per time step is approx. ACCURACY
@@ -56,6 +69,12 @@ contains
         def_grad = UNIT_MATRIX_3X3
         cur_vm_strain = 0._DP
         any_failed = .false.
+        if (present(reference_texture)) then
+            ref_texture = reference_texture
+        else
+            ref_texture = mat%get_texture()
+        end if
+        n_grains = size(ref_texture,3)
 
         do while (cur_vm_strain < target_vm_strain - TOLERANCE)
             !Determine strain at the end of the increment if we keep the current time step
@@ -134,6 +153,15 @@ contains
                 stress_mode_deviation = 0._DP
             end if
 
+            !Calculate the texture increments
+            cur_texture = mat%get_texture()
+            ind_texture_updates = pack([(i,i=1,n_grains)],  &
+                                       [(misorientation(ref_texture(:,:,i), cur_texture(:,:,i)) > MAX_MISORIENTATION, i = 1, n_grains)])
+            texture_updates = [(TextureUpdate(ind_texture_updates(i), &
+                                              rad_to_deg(rotation_matrix_to_euler(cur_texture(:,:,ind_texture_updates(i))))), &
+                               i = 1, size(ind_texture_updates))]
+            ref_texture(:,:,ind_texture_updates) = cur_texture(:,:,ind_texture_updates)
+
             !Fix minimum estimated remaining increment size to 0.1% because interval likely grows due to hardening
             !Add 1 for current increment. Also makes sure we always have positive padding.
             prob_rem_incs = ceiling((target_vm_strain - cur_vm_strain) / max(.001_DP, vm_strain_inc * inc_corr)) + 1
@@ -144,7 +172,7 @@ contains
                                      cur_vm_strain, &
                                      homogenized_stress, &
                                      taylor_factor, &
-                                     mat%get_texture())], &
+                                     texture_updates)], &
                            prob_rem_incs)
 
             !Force minimal amount of deformation before checking the stress mode because it is possible that the target stress mode
@@ -157,6 +185,8 @@ contains
             t_inc = t_inc * inc_corr
         end do
 
+        if (present(reference_texture)) &
+            reference_texture = ref_texture
         increments = incs%get()
     end function
 end module

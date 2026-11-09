@@ -6,9 +6,15 @@ module incrementation
 
     private
     public:: Increment, &
-             IncrementFactory
+             IncrementFactory, &
+             TextureUpdate
 
     character(*), parameter:: MOD_NAME = 'incrementation'
+
+    type:: TextureUpdate
+        integer:: grain_index
+        real(DP), dimension(3):: orientation !! Euler angles in Bunge convention
+    end type
 
     type:: Increment
         real(DP), dimension(3,3):: velocity_gradient = 0._DP
@@ -18,7 +24,7 @@ module incrementation
         real(DP):: vm_strain = 0._DP                           !! Von mises true strain. Technically redundant but saves a lot of computation
         real(DP), dimension(3,3):: stress = 0._DP
         real(DP):: taylor_factor = 0._DP
-        integer, dimension(:,:), allocatable:: texture
+        type(TextureUpdate), dimension(:), allocatable:: texture_evolution
     end type
 
     type:: IncrementFactory

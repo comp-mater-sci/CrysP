@@ -269,6 +269,28 @@ contains
         vec_angle = acos((u .dot. v) / norm2(u) / norm2(v))
     end function
 
+    !> Calculate the misorientation angle between two orientations in radians.
+    !>
+    !> This is the rotation angle of the relative rotation dg = orientation * reference^T, which satisfies
+    !> tr(dg) = 1 + 2 cos(angle) and |axial(dg - dg^T)| = 2 sin(angle). The angle is computed with atan2 so it stays accurate
+    !> near 0 and pi, where acos of the trace alone is ill-conditioned.
+    !> Crystal symmetry is not taken into account: symmetry-equivalent orientations yield a nonzero angle.
+    pure real(DP) function misorientation(reference, orientation) result(angle)
+        real(DP), dimension(3,3), intent(in):: reference   !! Reference orientation as a rotation matrix.
+        real(DP), dimension(3,3), intent(in):: orientation !! Orientation to compare, as a rotation matrix of the same kind.
+
+        real(DP):: relative(3,3), &  !! Relative rotation from reference to orientation.
+                   cos_angle, &
+                   sin_angle
+
+        relative = matmul(orientation, transpose(reference))
+        cos_angle = 0.5_DP * (math_trace33(relative) - 1._DP)
+        sin_angle = 0.5_DP * norm2([relative(3,2) - relative(2,3), &
+                                    relative(1,3) - relative(3,1), &
+                                    relative(2,1) - relative(1,2)])
+        angle = atan2(sin_angle, cos_angle)
+    end function
+
     !>4th order Runge-Kutta approximation of the differential equation given by d(x)/dt = F(x)
     real(DP) function runge_kutta(x0, dt, fun, args) result(rk)
         real(DP), intent(in)::  x0
