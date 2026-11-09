@@ -7,16 +7,19 @@
 !>
 !> Equivalence is verified in two independent ways:
 !>  1. Structurally: every field of the restored material is compared to the original, including the state of each concrete
-!>     model, cluster and hardening state as produced by its `serialize`, and the phase each grain points to.
+!>     model, cluster and hardening state as produced by its `serialize`, and the phase each grain points to. The comparison is
+!>     exact except for the grain orientations: the C counterpart stores them as Euler angles, so they come back up to round-off.
 !>  2. Behaviorally: both materials are subjected to the same query and deformation and must produce the same results. This
-!>     catches wiring errors the field comparison cannot see.
+!>     catches wiring errors the field comparison cannot see. The orientation round-off propagates through the deformation, so
+!>     the deformed states are compared with a relative tolerance.
 !>
 !> Converting to C leaves the original intact, so the two materials exist side by side. Both mesoscopic models are tested since
 !> they use different cluster types. The texture reported for a new material is checked against the orientations it was built
-!> from.
+!> from, and the texture updates reported by a deformation are checked to track the texture of the deformed material.
 program test_material_roundtrip
     use base_defs, only: DP, TOLERANCE
     use conversions, only: deg_to_rad, euler_to_rotation_matrix
+    use math_utils, only: PI, misorientation
     use libcrysp, only: crysp_new_material, crysp_strain_driven_deformation, crysp_simulate_strain_modes
     use crysp_status, only: Status, failed
     use crysp_model, only: ModelData, ModelDescriptor
@@ -41,6 +44,16 @@ program test_material_roundtrip
                                                             0._DP, 0._DP, -0.5_DP], [3, 3])
     real(DP), parameter:: PRE_STRAIN = 0.02_DP   !! Strain applied before the roundtrip, so that the state is non-trivial
     real(DP), parameter:: POST_STRAIN = 0.02_DP  !! Strain applied to both materials after the roundtrip
+    !> Absolute tolerance on the rotation matrix of a grain after the roundtrip. The C counterpart of a grain stores its orientation
+    !> as Euler angles, so the restored rotation matrix is rebuilt from them instead of copied.
+    !> Measured at ~1e-14.
+    real(DP), parameter:: ORIENTATION_TOL = 1.e-12_DP
+    !> Relative tolerance on the state after both materials deformed further: the round-off differences in the orientations
+    !> propagate into all evolved state. Measured between 1e-9 and 1e-8 under ifx.
+    real(DP), parameter:: DEFORMED_STATE_TOL = 1.e-7_DP
+    !> The stress increment is the change over the last increment only, whose adaptive size picks up the differences as well. It
+    !> is therefore compared with this multiple of DEFORMED_STATE_TOL. Measured at ~4e-8 relative under ifx.
+    real(DP), parameter:: STRESS_INCREMENT_TOL_FACTOR = 100._DP
 
     !> Every constitutive model gets its own phase. Extend this list (and model_parameters) when adding a model.
     integer, parameter:: MODEL_IDS(*) = [HARDENING_NONE, HARDENING_VOCE, HARDENING_HOCKETT_SHERBY, HARDENING_SWIFT, &
@@ -67,22 +80,18 @@ contains
         type(Material_C):: mat_c
         type(Increment), dimension(:), allocatable:: increments_original, increments_restored
         real(DP), dimension(3,3,1):: strain_mode, stress_original, stress_restored
-        integer, dimension(:,:), allocatable:: texture
+        real(DP), dimension(:,:,:), allocatable:: initial_texture, &
+                                                   reported_original, reported_restored
         type(Status):: stat
 
         call make_material(meso_model_id, original)
         call check_texture(original, label)
+        initial_texture = original%get_texture()
 
         stat = crysp_strain_driven_deformation(original, V_GRAD, PRE_STRAIN, increments_original)
         call check_ok(stat, label // ': strain_driven_deformation before the roundtrip')
 
-        !The last increment reports the texture of the deformed material.
-        texture = original%get_texture()
-        call check_equal(size(increments_original(size(increments_original))%texture, 2), size(texture, 2), &
-                         label // ': increment texture has one column per grain')
-        if (all(shape(increments_original(size(increments_original))%texture) == shape(texture))) &
-            call check_equal(reshape(increments_original(size(increments_original))%texture, [size(texture)]), &
-                             reshape(texture, [size(texture)]), label // ': last increment has the texture of the material')
+        call check_texture_updates(increments_original, initial_texture, original%get_texture(), label)
 
         !Roundtrip. Neither conversion modifies its source.
         mat_c = original
@@ -116,42 +125,110 @@ contains
                 call check_equal(b%stress, a%stress, label // ': same final stress tensor', tolerance=relative(maxval(abs(a%stress))))
                 call check_equal(b%deformation_gradient, a%deformation_gradient, label // ': same final deformation gradient', &
                                  tolerance=TOLERANCE)
-                call check_equal(reshape(b%texture, [size(b%texture)]), reshape(a%texture, [size(a%texture)]), &
-                                 label // ': same final texture')
             end associate
+            call check_equal(count_updates(increments_restored), count_updates(increments_original), &
+                             label // ': same number of texture updates')
+            !Both deformations start from the same texture, so replaying their updates must give the same reported texture.
+            reported_original = replay_texture_updates(increments_original, original%get_texture())
+            reported_restored = replay_texture_updates(increments_restored, original%get_texture())
+            call check_equal(reshape(reported_restored, [size(reported_restored)]), &
+                             reshape(reported_original, [size(reported_original)]), &
+                             label // ': same reported texture', tolerance=1.e-8_DP)
         end if
+
+        !The deformed states still agree field by field.
+        call check_materials_equal(restored, original, label // ' (after continued deformation)', DEFORMED_STATE_TOL)
     end subroutine
 
     !> The texture of a new material is the texture it was built from.
     !>
-    !> Orientations are compared as rotation matrices, since Euler angles are not unique. The input angles are whole degrees, so
-    !> the rounded texture reproduces them exactly, up to the choice of equivalent angles.
+    !> The texture is reported as rotation matrices, so it is compared to the rotation matrices of the input angles.
     subroutine check_texture(mat, label)
         type(Material), intent(in):: mat
         character(*), intent(in):: label
 
-        integer, dimension(:,:), allocatable:: texture
+        real(DP), dimension(:,:,:), allocatable:: texture
         real(DP), dimension(3, GRAINS_PER_PHASE*size(MODEL_IDS)):: expected
         integer:: i
 
         expected = reshape(deg_to_rad(orientations_deg()), shape(expected))
 
         texture = mat%get_texture()
-        call check_equal(size(texture, 1), 3, label // ': texture has three Euler angles per grain')
-        call check_equal(size(texture, 2), size(expected, 2), label // ': texture has one column per grain')
-        if (any(shape(texture) /= shape(expected))) return
+        call check_equal(size(texture, 3), size(expected, 2), label // ': texture has one rotation matrix per grain')
+        if (size(texture, 3) /= size(expected, 2)) return
 
         do i = 1, size(expected, 2)
-            call check_equal(euler_to_rotation_matrix(deg_to_rad(real(texture(:,i), DP))), euler_to_rotation_matrix(expected(:,i)), &
+            call check_equal(texture(:,:,i), euler_to_rotation_matrix(expected(:,i)), &
                              label // ': texture matches the input orientations', tolerance=1.e-9_DP)
         end do
     end subroutine
 
+    !> Check the texture updates reported by a deformation against the texture before and after it.
+    !>
+    !> A grain is reported once it rotates more than 1 degree away from its last reported orientation. Replaying the updates on
+    !> the initial texture must therefore give every grain within 1 degree of its final orientation.
+    !> Whether any grain is reported at all depends on the strain: at PRE_STRAIN no FCTaylor grain rotates past the threshold.
+    subroutine check_texture_updates(increments, initial_texture, final_texture, label)
+        type(Increment), dimension(:), intent(in):: increments
+        real(DP), dimension(:,:,:), intent(in):: initial_texture, &
+                                                 final_texture
+        character(*), intent(in):: label
+
+        real(DP), parameter:: MAX_MISORIENTATION = PI / 180._DP  !! Reporting threshold of [[deform]].
+
+        real(DP), dimension(:,:,:), allocatable:: reported
+        integer:: i, j
+
+        do i = 1, size(increments)
+            do j = 1, size(increments(i)%texture_evolution)
+                associate (idx => increments(i)%texture_evolution(j)%grain_index)
+                    call check(idx >= 1 .and. idx <= size(initial_texture, 3), label // ': texture update refers to a grain')
+                end associate
+            end do
+        end do
+
+        reported = replay_texture_updates(increments, initial_texture)
+        do i = 1, size(final_texture, 3)
+            call check(misorientation(reported(:,:,i), final_texture(:,:,i)) <= MAX_MISORIENTATION + 1.e-9_DP, &
+                       label // ': replayed texture updates are within the reporting threshold of the final texture')
+        end do
+    end subroutine
+
+    !> Apply the texture updates of a sequence of increments to an initial texture, as a caller tracking the texture would.
+    !> Updates referring to a grain outside the texture are ignored, [[check_texture_updates]] reports them.
+    pure function replay_texture_updates(increments, initial_texture) result(texture)
+        type(Increment), dimension(:), intent(in):: increments
+        real(DP), dimension(:,:,:), intent(in):: initial_texture
+        real(DP), dimension(:,:,:), allocatable:: texture
+
+        integer:: i, j
+
+        texture = initial_texture
+        do i = 1, size(increments)
+            do j = 1, size(increments(i)%texture_evolution)
+                associate (upd => increments(i)%texture_evolution(j))
+                    if (upd%grain_index >= 1 .and. upd%grain_index <= size(texture, 3)) &
+                        texture(:,:,upd%grain_index) = euler_to_rotation_matrix(deg_to_rad(upd%orientation))
+                end associate
+            end do
+        end do
+    end function
+
+    pure integer function count_updates(increments) result(n)
+        type(Increment), dimension(:), intent(in):: increments
+
+        integer:: i
+
+        n = 0
+        do i = 1, size(increments)
+            n = n + size(increments(i)%texture_evolution)
+        end do
+    end function
+
     !> Euler angles (Bunge, degrees) per grain per phase, same order as MODEL_IDS.
     !>
     !> Generated from a fixed integer sequence rather than `random_number`, so that the test is deterministic and identical across
-    !> compilers. The multipliers are coprime to the ranges, so consecutive grains are spread over orientation space. The angles are
-    !> whole degrees, so that the rounded texture of a new material reproduces them exactly. `Phi` stays within [1, 179] to avoid
+    !> compilers. The multipliers are coprime to the ranges, so consecutive grains are spread over orientation space. `Phi` stays within [1, 179] to avoid
     !> the degenerate orientations at 0 and 180, where `phi1` and `phi2` are not unique.
     pure function orientations_deg() result(angles)
         real(DP), dimension(3, GRAINS_PER_PHASE, size(MODEL_IDS)):: angles
@@ -168,15 +245,18 @@ contains
 
     !> Compare two materials field by field. The state of concrete models, clusters and hardening states is compared through
     !> their `serialize`, which is exactly what the conversion to C transports.
-    subroutine check_materials_equal(actual, expected, label)
+    subroutine check_materials_equal(actual, expected, label, rel_tol)
         type(Material), target, intent(in):: actual, expected
         character(*), intent(in):: label
+        real(DP), intent(in), optional:: rel_tol !! Relative tolerance on all real-valued state. Exact comparison if absent,
+                                                 !! apart from the orientations, see ORIENTATION_TOL.
 
         integer:: i, j
         character(16):: i_str, j_str
 
         call check_equal(actual%meso_model%id, expected%meso_model%id, label // ': meso model ID')
-        call check_streams_equal(actual%meso_model%serialize(), expected%meso_model%serialize(), label // ': meso model state')
+        call check_streams_equal(actual%meso_model%serialize(), expected%meso_model%serialize(), label // ': meso model state', &
+                                 rel_tol)
 
         call check_equal(size(actual%phases), size(expected%phases), label // ': number of phases')
         if (size(actual%phases) /= size(expected%phases)) return
@@ -197,8 +277,8 @@ contains
             write(i_str, '(I0)') i
             associate (a => actual%clusters(i), e => expected%clusters(i), msg => label // ': cluster ' // trim(i_str))
                 call check(same_type_as(a, e), msg // ' has the same dynamic type')
-                call check_equal(a%weight, e%weight, msg // ' weight')
-                call check_streams_equal(a%serialize(), e%serialize(), msg // ' state')
+                call check_equal(a%weight, e%weight, msg // ' weight', tolerance=scaled(rel_tol, e%weight))
+                call check_streams_equal(a%serialize(), e%serialize(), msg // ' state', rel_tol)
 
                 call check_equal(size(a%grains), size(e%grains), msg // ' number of grains')
                 if (size(a%grains) /= size(e%grains)) cycle
@@ -206,13 +286,15 @@ contains
                     write(j_str, '(I0)') j
                     associate (ag => a%grains(j), eg => e%grains(j), gmsg => msg // ' grain ' // trim(j_str))
                         call check_equal(phase_index(ag%phase, actual), phase_index(eg%phase, expected), gmsg // ' phase')
-                        call check_equal(ag%orientation, eg%orientation, gmsg // ' orientation', tolerance=TOLERANCE)
-                        call check_equal(ag%stress_increment, eg%stress_increment, gmsg // ' stress increment')
+                        call check_equal(ag%orientation, eg%orientation, gmsg // ' orientation', &
+                                         tolerance=max(ORIENTATION_TOL, scaled(rel_tol, 1._DP)))
+                        call check_equal(ag%stress_increment, eg%stress_increment, gmsg // ' stress increment', &
+                                         tolerance=STRESS_INCREMENT_TOL_FACTOR * scaled(rel_tol, eg%stress_increment))
                         call check(same_type_as(ag%hardening_state, eg%hardening_state), &
                                    gmsg // ' hardening state has the same dynamic type')
-                        call check_crss_equal(ag, eg, gmsg // ' CRSS')
+                        call check_crss_equal(ag, eg, gmsg // ' CRSS', rel_tol)
                         call check_streams_equal(ag%hardening_state%serialize(), eg%hardening_state%serialize(), &
-                                                 gmsg // ' hardening state')
+                                                 gmsg // ' hardening state', rel_tol)
                     end associate
                 end do
             end associate
@@ -230,6 +312,17 @@ contains
             if (associated(grain_phase, mat%phases(k))) return
         end do
         k = 0
+    end function
+
+    !> Absolute tolerance corresponding to a relative tolerance on a quantity of the given magnitude: 0 if no relative tolerance is
+    !> given, so that the comparison is exact.
+    pure function scaled(rel_tol, magnitude) result(tol)
+        real(DP), intent(in), optional:: rel_tol
+        real(DP), intent(in):: magnitude
+        real(DP):: tol
+
+        tol = 0._DP
+        if (present(rel_tol)) tol = rel_tol * abs(magnitude)
     end function
 
     !> Tolerance for comparing quantities computed with OpenMP reductions: tiny relative to the magnitude, huge relative to any
@@ -327,35 +420,38 @@ contains
     end function
 
     !> The CRSS is derived from the hardening state by the grain's model, so compare what the models report.
-    subroutine check_crss_equal(actual, expected, label)
+    subroutine check_crss_equal(actual, expected, label, rel_tol)
         type(Grain), intent(in):: actual, expected
         character(*), intent(in):: label
+        real(DP), intent(in), optional:: rel_tol
 
         real(DP), dimension(2, size(expected%phase%model%taylor_coeffs, 2)):: crss_actual, crss_expected
 
         call check_ok(actual%phase%model%get_crss(actual%hardening_state, crss_actual), label // ': get_crss (actual)')
         call check_ok(expected%phase%model%get_crss(expected%hardening_state, crss_expected), label // ': get_crss (expected)')
-        call check_equal(crss_actual, crss_expected, label)
+        call check_equal(crss_actual, crss_expected, label, tolerance=scaled(rel_tol, maxval(abs(crss_expected))))
     end subroutine
 
     !> Compare two parameter lists element by element.
-    subroutine check_streams_equal(actual, expected, label)
+    subroutine check_streams_equal(actual, expected, label, rel_tol)
         type(Parameter), dimension(:), intent(in):: actual, expected
         character(*), intent(in):: label
+        real(DP), intent(in), optional:: rel_tol
 
         integer:: i
 
         call check_equal(size(actual), size(expected), label // ': lists have equal length')
         do i = 1, min(size(actual), size(expected))
-            call check_parameter_equal(actual(i), expected(i), label, i)
+            call check_parameter_equal(actual(i), expected(i), label, i, rel_tol)
         end do
     end subroutine
 
-    !> Compare two parameters for identical type, rank, shape and value.
-    subroutine check_parameter_equal(actual, expected, label, index)
+    !> Compare two parameters for identical type, rank and shape, and the same value up to `rel_tol` (exact if absent).
+    subroutine check_parameter_equal(actual, expected, label, index, rel_tol)
         type(Parameter), intent(in):: actual, expected
         character(*), intent(in):: label
         integer, intent(in):: index
+        real(DP), intent(in), optional:: rel_tol
 
         character(:), allocatable:: msg
         character(16):: index_str
@@ -397,17 +493,19 @@ contains
                     case (0)
                         ra = actual
                         re = expected
-                        call check_equal(ra, re, msg // ' (real) has the same value')
+                        call check_equal(ra, re, msg // ' (real) has the same value', tolerance=scaled(rel_tol, re))
                     case (1)
                         allocate(raa(extents(1)), rae(extents(1)))
                         raa = actual
                         rae = expected
-                        call check_equal(raa, rae, msg // ' (real array) has the same value')
+                        call check_equal(raa, rae, msg // ' (real array) has the same value', &
+                                         tolerance=scaled(rel_tol, maxval(abs(rae))))
                     case (2)
                         allocate(ma(extents(1), extents(2)), me(extents(1), extents(2)))
                         ma = actual
                         me = expected
-                        call check_equal(ma, me, msg // ' (real matrix) has the same value')
+                        call check_equal(ma, me, msg // ' (real matrix) has the same value', &
+                                         tolerance=scaled(rel_tol, maxval(abs(me))))
                     case default
                         call check(.false., msg // ' has a supported real rank')
                 end select

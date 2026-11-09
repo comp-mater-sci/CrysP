@@ -183,7 +183,7 @@ Any simulation generates a primary output file, which reports selected simulatio
 <HR>
 
 \subsection sec_format_out_texture Texture Evolution File
-Any simulation involving deformation generates a secondary output file, documenting the texture evolution in CSV format. Its name starts with the name of the main configuration file (minus extension), appended with `texture_evolution.csv`. It reports the evolution of the input texture at various stages throughout the deformation. Each row represents the state of a particular input orientation at a particular point in the simulation. The relative order of the orientations remains constant throughout the simulation. Therefore, it is possible to track the evolution of individual grains, if needed.
+Any simulation involving deformation generates a secondary output file, documenting the texture evolution in CSV format. Its name starts with the name of the main configuration file (minus extension), appended with `_texture_evolution.csv`. It reports the evolution of the input texture at various stages throughout the deformation. Each row represents the state of a particular input orientation at a particular point in the simulation. The relative order of the orientations remains constant throughout the simulation. Therefore, it is possible to track the evolution of individual grains, if needed.
 
 Texture evolution files have a fixed structure and include the following header:
 

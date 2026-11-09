@@ -397,6 +397,25 @@ static void test_simulation(void) {
     crysp_destroy_material(&mat);
 }
 
+/*
+ * Check the texture updates of a deformation: a list is null exactly when it is empty, every update refers to a grain by its
+ * 0-based index, and the deformation rotates at least one grain past the reporting threshold.
+ */
+static void check_texture_updates(const CryspIncrement *incs, int n_incs, const char *label) {
+    int n_updates = 0, bad_list = 0, bad_index = 0;
+    for (int i = 0; i < n_incs; i++) {
+        bad_list += (incs[i].n_texture_updates == 0) != (incs[i].texture_updates == NULL);
+        for (int j = 0; j < incs[i].n_texture_updates; j++) {
+            int idx = incs[i].texture_updates[j].grain_index;
+            bad_index += idx < 0 || idx >= 2 * N_GRAINS;
+        }
+        n_updates += incs[i].n_texture_updates;
+    }
+    check(bad_list == 0, "%s: texture update lists are null exactly when empty (%d of %d off)", label, bad_list, n_incs);
+    check(bad_index == 0, "%s: texture updates refer to a grain of the material (%d off)", label, bad_index);
+    check(n_updates > 0, "%s: the deformation reports at least one texture update", label);
+}
+
 /* Deform mat along a plane strain velocity gradient. Returns the final increment's Taylor factor. */
 static int deform(CryspMaterial *mat, const char *label, double *taylor_factor) {
     double v_grad[3][3] = {{1., 0., 0.}, {0., -1., 0.}, {0., 0., 0.}};
@@ -408,7 +427,7 @@ static int deform(CryspMaterial *mat, const char *label, double *taylor_factor) 
         return 0;
     }
     if (check(n_incs > 0, "%s: returns increments", label)) {
-        check(incs[n_incs - 1].n_grains == 2 * N_GRAINS, "%s: texture has one entry per grain", label);
+        check_texture_updates(incs, n_incs, label);
         *taylor_factor = incs[n_incs - 1].taylor_factor;
     }
     for (int i = 0; i < n_incs; i++) crysp_destroy_increment(&incs[i]);
@@ -452,11 +471,11 @@ static void test_deformation(void) {
     CryspIncrement *incs = NULL;
     if (check_ok(crysp_stress_driven_deformation(&mat, target, 1.5 * TARGET_VM_STRAIN, &n_incs, &incs),
                  "stress driven deformation")) {
-        int no_texture = 0, decreasing = 0, bad_hydro = 0;
-        for (int i = 0; i < n_incs; i++) no_texture += incs[i].n_grains != 2 * N_GRAINS;
+        int decreasing = 0, bad_hydro = 0;
         for (int i = 0; i < n_incs; i++) bad_hydro += !near(hydro_ratio(incs[i].stress), hydro_ratio(target), 1e-9);
         for (int i = 1; i < n_incs; i++) decreasing += incs[i].vm_strain < incs[i - 1].vm_strain;
-        check(n_incs > 0 && no_texture == 0, "stress driven deformation: every increment has a texture");
+        check(n_incs > 0, "stress driven deformation: returns increments");
+        check_texture_updates(incs, n_incs, "stress driven deformation");
         check(decreasing == 0, "stress driven deformation: the strain accumulates over all increments");
         check(bad_hydro == 0, "stress driven deformation: hydrostatic part scales with the deviatoric part (%d of %d off)",
               bad_hydro, n_incs);

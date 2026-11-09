@@ -313,13 +313,15 @@ contains
     subroutine write_texture_increment(file_handle, increment, texture)
         integer, intent(in):: file_handle
         integer, intent(in):: increment
-        integer, dimension(:,:), intent(in):: texture !! Euler angles in whole degrees, one column per grain.
+        real(DP), dimension(:,:,:), intent(in):: texture !! Grain orientations as rotation matrices, as returned by
+                                                         !! [[material_get_texture]]. Written as Bunge Euler angles in degrees.
 
         integer:: i, &
                   info
 
-        do i=1,size(texture, 2)
-            write (file_handle, '(I0,",",3(I0,:,","))', iostat=info) increment, texture(:,i)
+        do i=1,size(texture, 3)
+            write (file_handle, '(I0,",",3(G0,:,","))', iostat=info) increment, &
+                rad_to_deg(rotation_matrix_to_euler(texture(:,:,i)))
             call handle_iostat('write_texture', info)
         end do
     end subroutine
