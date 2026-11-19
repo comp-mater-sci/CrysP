@@ -262,6 +262,8 @@ contains
         if (size(actual%phases) /= size(expected%phases)) return
         do i = 1, size(expected%phases)
             write(i_str, '(I0)') i
+            call check_equal(actual%phases(i)%deformation_mechanism, expected%phases(i)%deformation_mechanism, &
+                             label // ': phase ' // trim(i_str) // ' deformation mechanism')
             associate (a => actual%phases(i)%model, e => expected%phases(i)%model, msg => label // ': phase ' // trim(i_str))
                 call check_equal(a%id, e%id, msg // ' model ID')
                 call check_equal(a%taylor_coeffs, e%taylor_coeffs, msg // ' Taylor coefficients')

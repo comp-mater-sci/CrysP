@@ -149,8 +149,8 @@ static CryspHardeningState copy_hardening_state(const CryspHardeningState *src) 
 }
 
 /* The grains' phases are remapped from src_phases to dest_phases. */
-static CryspCluster copy_cluster(const CryspCluster *src, const CryspConstitutiveModel *src_phases,
-                                 CryspConstitutiveModel *dest_phases) {
+static CryspCluster copy_cluster(const CryspCluster *src, const CryspPhase *src_phases,
+                                 CryspPhase *dest_phases) {
     CryspCluster dest = *src;
     dest.grains = malloc(src->n_grains ? (size_t)src->n_grains * sizeof *dest.grains : 1);
     for (int i = 0; i < src->n_grains; i++) {
@@ -167,11 +167,9 @@ static CryspMaterial copy_material(const CryspMaterial *src) {
     dest.meso_model = copy_model_data(&src->meso_model);
     dest.phases = malloc((size_t)src->n_phases * sizeof *dest.phases);
     for (int i = 0; i < src->n_phases; i++) {
-        const CryspConstitutiveModel *phase = &src->phases[i];
+        const CryspPhase *phase = &src->phases[i];
         dest.phases[i] = *phase;
         dest.phases[i].hardening_model_state = copy_model_data(&phase->hardening_model_state);
-        dest.phases[i].taylor_coeffs = copy_buffer(phase->taylor_coeffs, 5 * (size_t)phase->n_systems * sizeof(double));
-        dest.phases[i].spin_coeffs = copy_buffer(phase->spin_coeffs, 3 * (size_t)phase->n_systems * sizeof(double));
     }
     dest.clusters = malloc((size_t)src->n_clusters * sizeof *dest.clusters);
     for (int i = 0; i < src->n_clusters; i++) dest.clusters[i] = copy_cluster(&src->clusters[i], src->phases, dest.phases);
@@ -228,11 +226,11 @@ static CryspStatus new_material(int meso_model_id, CryspMaterial *mat) {
 
 static void test_layout(void) {
     static const char *FORTRAN_TYPES[14] = {"Status_C", "Parameter_C", "Input_C", "StateDescriptor_C", "ModelDescriptor_C",
-                                            "ModelData_C", "PhaseData_C", "ConstitutiveModel_C", "HardeningState_C", "Grain_C",
+                                            "ModelData_C", "PhaseData_C", "Phase_C", "HardeningState_C", "Grain_C",
                                             "Cluster_C", "Material_C", "Increment_C", "SlipSystemDescriptor_C"};
     const size_t c_sizes[14] = {sizeof(CryspStatus), sizeof(CryspParameter), sizeof(CryspInput), sizeof(CryspStateDescriptor),
                                 sizeof(CryspModelDescriptor), sizeof(CryspModelData), sizeof(CryspPhaseData),
-                                sizeof(CryspConstitutiveModel), sizeof(CryspHardeningState), sizeof(CryspGrain),
+                                sizeof(CryspPhase), sizeof(CryspHardeningState), sizeof(CryspGrain),
                                 sizeof(CryspCluster), sizeof(CryspMaterial), sizeof(CryspIncrement),
                                 sizeof(CryspSlipSystemDescriptor)};
     size_t fortran_sizes[14];
@@ -308,6 +306,10 @@ static void test_new_material(void) {
     if (check(mat.n_phases == 2, "material: expected 2 phases, got %d", mat.n_phases))
         check(mat.phases[0].hardening_model_state.id == voce && mat.phases[1].hardening_model_state.id == dsh_edge,
               "material: phases have the requested hardening model IDs");
+    if (mat.n_phases == 2)
+        check(mat.phases[0].deformation_mechanism == in.phases[0].deformation_mechanism &&
+                  mat.phases[1].deformation_mechanism == in.phases[1].deformation_mechanism,
+              "material: phases have the requested deformation mechanisms");
 
     int n_grains = 0, bad_phase = 0;
     for (int c = 0; c < mat.n_clusters; c++)
@@ -501,11 +503,9 @@ static void test_destroy_parts(void) {
     CryspModelData model_data = copy_model_data(&mat.phases[0].hardening_model_state);
     crysp_destroy_model_data(&model_data);
 
-    CryspConstitutiveModel model = mat.phases[1];
+    CryspPhase model = mat.phases[1];
     model.hardening_model_state = copy_model_data(&model.hardening_model_state);
-    model.taylor_coeffs = copy_buffer(model.taylor_coeffs, 5 * (size_t)model.n_systems * sizeof(double));
-    model.spin_coeffs = copy_buffer(model.spin_coeffs, 3 * (size_t)model.n_systems * sizeof(double));
-    crysp_destroy_constitutive_model(&model);
+    crysp_destroy_phase(&model);
 
     make_inputs(&in, alamel, voce);
     CryspPhaseData phase_data = in.phases[0];
