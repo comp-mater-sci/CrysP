@@ -6,6 +6,7 @@ module dsh_loop
     use slip_systems
     use crysp_constitutive_model
     use crysp_parameters
+    use crysp_status
 
     implicit none
 
@@ -33,10 +34,11 @@ contains
                            "realized by edge and screw segments."
     end function
 
-    subroutine dsh_loop_init(this, miller_indices, params)
+    function dsh_loop_init(this, miller_indices, params) result(stat)
         class(ConstitutiveModelDSHLoop), intent(inout):: this
         integer, dimension(:,:,:), intent(in):: miller_indices
         type(Parameter), dimension(:), intent(in):: params
+        type(Status):: stat
 
         integer:: s, i
         real(DP):: normdir(24, 3), &
@@ -57,6 +59,6 @@ contains
             end do
         end do
 
-        call this%init_common(miller_indices, params, eff)
-    end subroutine
+        stat = this%init_common(miller_indices, params, eff)
+    end function
 end module

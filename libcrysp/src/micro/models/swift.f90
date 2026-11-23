@@ -75,20 +75,22 @@ contains
     end function
 
     !> See [[ConstitutiveModel:init]]
-    subroutine swift_init(this, miller_indices, params)
+    function swift_init(this, miller_indices, params) result(stat)
         class(ConstitutiveModelSwift), intent(inout):: this
         integer, dimension(:,:,:), intent(in):: miller_indices
         type(Parameter), dimension(:), intent(in):: params
+        type(Status):: stat
 
         real(DP):: crss0
 
-        call this%ConstitutiveModel%init(miller_indices, params)
+        stat = this%ConstitutiveModel%init(miller_indices, params)
+        if (failed(stat)) return
 
         crss0       = params(1)
         this%gamma0 = params(2)
         this%n      = params(3)
         this%k = crss0 / (this%gamma0**this%n)
-    end subroutine
+    end function
 
     !> See [[ConstitutiveModel:get_crss]]
     function swift_get_crss(this, hard_stat, crss) result(stat)

@@ -309,14 +309,21 @@ contains
     !>
     !> The only difference between the variants of DSH is the interaction coefficients between dislocations and cell block
     !> boundaries. Thus, each model defines its own coefficients and calls this common initialization procedure with them.
-    subroutine init_common(this, miller_indices, params, eff)
+    function init_common(this, miller_indices, params, eff) result(stat)
         class(ConstitutiveModelDSH), intent(inout):: this          !! DSH model variant to be initialized.
         integer, dimension(:,:,:), intent(in):: miller_indices     !! Miller indices of the deformation mechanism to be used.
         type(Parameter), dimension(:), intent(in):: params
         real(DP), dimension(24, 6), intent(in):: eff               !! 'Wall-effectivity' matrix == cosines of the angle between
                                                                    !! dislocation movement vectors and the cell block boundary normals.
+        type(Status):: stat
 
-        call this%ConstitutiveModel%init(miller_indices, params)
+        if (size(miller_indices,3) /= 24) then
+            stat = fail(MOD_NAME, 'init_common', CRYSP_ERR_ARG, "DSH hardening models only support BCC24 slip system set.")
+            return
+        end if
+
+        stat = this%ConstitutiveModel%init(miller_indices, params)
+        if (failed(stat)) return
 
         this%b     = params(1)
         this%b = this%b * 1.e6_DP ![m] -> [um]
@@ -351,7 +358,7 @@ contains
         !Quantities derived from input parameters. Kept as fields to avoid having to recompute them all the time.
         this%effslashb       = eff/this%b
         this%alfa_G_b_eff    = this%alfa*this%G*this%b*eff
-    end subroutine
+    end function
 
     function dsh_make_state() result(state)
         class(HardeningState), allocatable:: state
