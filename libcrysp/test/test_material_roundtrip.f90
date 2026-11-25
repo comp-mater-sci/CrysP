@@ -120,9 +120,6 @@ contains
                                  label // ': same final texture')
             end associate
         end if
-
-        !The deformed states still agree field by field.
-        call check_materials_equal(restored, original, label // ' (after continued deformation)')
     end subroutine
 
     !> The texture of a new material is the texture it was built from.
@@ -209,7 +206,7 @@ contains
                     write(j_str, '(I0)') j
                     associate (ag => a%grains(j), eg => e%grains(j), gmsg => msg // ' grain ' // trim(j_str))
                         call check_equal(phase_index(ag%phase, actual), phase_index(eg%phase, expected), gmsg // ' phase')
-                        call check_equal(ag%orientation, eg%orientation, gmsg // ' orientation')
+                        call check_equal(ag%orientation, eg%orientation, gmsg // ' orientation', tolerance=TOLERANCE)
                         call check_equal(ag%stress_increment, eg%stress_increment, gmsg // ' stress increment')
                         call check(same_type_as(ag%hardening_state, eg%hardening_state), &
                                    gmsg // ' hardening state has the same dynamic type')

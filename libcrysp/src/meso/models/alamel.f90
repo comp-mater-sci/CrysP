@@ -34,9 +34,14 @@ module alamel
                                                                     0, 0, 0, &
                                                                     0, 1, 0], shape(RELAXATIONS))
 
+    !> Taylor and spin coefficients corresponding to a relaxation
+    !>
+    !> Taylor coefficients are 10D vector because the basis matrix they will be used in has 10 rows (5 per grain)
+    !> Elements 1:5 represent the relaxation in the frame of grain 1, elements 6:10 represent it in the frame of grain 2.
+    !> Spin coefficients are defined in a similar manner for consistency.
     type:: Relaxation
-        real(DP), dimension(10):: taylor_coeffs  ! Defined in this way due to the structure of taylor_coeffs in
-        real(DP), dimension(6):: spin_coeffs  ! Defined in this way to be consistent with taylor_coeffs
+        real(DP), dimension(10):: taylor_coeffs
+        real(DP), dimension(6):: spin_coeffs
     end type
 
 
