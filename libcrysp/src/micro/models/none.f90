@@ -16,7 +16,6 @@ module none
     type, extends(ConstitutiveModel):: ConstitutiveModelNone
     contains
         procedure:: describe => none_describe
-        procedure:: init_hardening_state    => none_init_hardening_state
     end type
 
 contains
@@ -30,11 +29,4 @@ contains
         desc%description = "Critical resolved shear stress on all slip systems is kept constant at 1."
     end function
 
-    subroutine none_init_hardening_state(this, state)
-        class(ConstitutiveModelNone), intent(in):: this
-        class(HardeningState), intent(out):: state
-
-        call this%ConstitutiveModel%init_hardening_state(state)
-        state%crss = 1._DP
-    end subroutine
 end module

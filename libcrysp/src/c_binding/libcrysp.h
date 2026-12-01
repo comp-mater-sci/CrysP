@@ -145,10 +145,8 @@ typedef struct {
     int            basis[5];
 } CryspConstitutiveModel;
 
-/* Hardening state of a grain. */
+/* Hardening state of a grain. Each hardening model keeps the CRSS in whatever form suits it, as part of params. */
 typedef struct {
-    int             n_systems;
-    double         *crss;       /* 2 x n_systems. */
     int             n_params;
     CryspParameter *params;     /* List of n_params: state specific to the hardening model. */
 } CryspHardeningState;
@@ -156,7 +154,7 @@ typedef struct {
 /* A grain. */
 typedef struct {
     CryspConstitutiveModel *phase;            /* The element of the material's phases backing this grain. */
-    double                  orientation[3][3];
+    double                  orientation[3];
     double                  stress_increment;
     CryspHardeningState     hardening_state;
 } CryspGrain;

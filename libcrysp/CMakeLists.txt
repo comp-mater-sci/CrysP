@@ -32,8 +32,6 @@ add_library(crysp STATIC
     src/meso/simplex.f90
     src/meso/models/alamel.f90
     src/meso/models/full_constraints_taylor.f90
-    src/meso/cluster.f90
-    src/meso/relaxation.f90
     src/micro/grain.f90
     src/micro/slip_systems.f90
     src/micro/micro.f90

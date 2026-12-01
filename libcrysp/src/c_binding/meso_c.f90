@@ -1,6 +1,6 @@
 module crysp_meso_c
     use iso_c_binding
-    use crysp_cluster
+    use crysp_meso_model, only: Cluster
     use crysp_micro_c
     use crysp_utils_c
 

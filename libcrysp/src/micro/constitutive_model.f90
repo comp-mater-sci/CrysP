@@ -23,7 +23,6 @@ module crysp_constitutive_model
     !> and Fortran does not allow lists of heterogeneous type.
     !> @endnote
     type, extends(State):: HardeningState
-        real(DP), dimension(:,:), allocatable:: crss
     contains
         procedure:: serialize => hard_stat_serialize
         procedure:: deserialize => hard_stat_deserialize
@@ -44,9 +43,10 @@ module crysp_constitutive_model
         real(DP), dimension(:,:), allocatable:: spin_coeffs    !! Spin coeffiecients of the slip systems. I.e. the 3D vector representation of the antisymmetric part of the Schmidt matrix.
         integer, dimension(5):: basis                          !! Indices of a set of independent columns of the Taylor coefficient matrix that form a basis in stress-strain space. Useful for many calculations.
     contains
+        procedure:: init => cm_init
+        procedure:: get_crss => cm_get_crss         !! Get the crss of each slip system
         procedure:: deform => cm_deform             !! Update the hardening state under a given deformation.
         procedure, nopass:: make_hardening_state => cm_make_hardening_state
-        procedure:: init => cm_init
         procedure:: init_hardening_state => cm_init_hardening_state
         procedure:: describe => cm_describe
     end type
@@ -62,8 +62,8 @@ module crysp_constitutive_model
 
 contains
 
-    !> Base of the serialization chain for hardening states. Serialization only covers model-specific state, and the CRSS is
-    !> common to all hardening states, so there is nothing to serialize here.
+    !> Base of the serialization chain for hardening states. The base state holds no data: each model stores (or derives) the
+    !> CRSS in whatever form suits it, so there is nothing to serialize here.
     !>
     !> The result is allocated empty rather than left unallocated so that extensions can append to it unconditionally.
     function hard_stat_serialize(this) result(params)
@@ -81,7 +81,7 @@ contains
 
     !> Basic iniitialization common to all constitutive models.
     !>
-    !> Initializes taylor and spin coefficients and allocates memory for the CRSS.
+    !> Initializes taylor and spin coefficients.
     subroutine cm_init(this, miller_indices, params)
         class(ConstitutiveModel), intent(inout):: this
         integer, dimension(:,:,:), intent(in):: miller_indices              !! Miller indices of all the slip systems.
@@ -112,12 +112,29 @@ contains
         this%basis = basis_indices(this%taylor_coeffs)
     end subroutine
 
-    subroutine cm_init_hardening_state(this, state)
+    !> Default @c init_hardening_state: the base state holds no data, so there is nothing to initialize.
+    !>
+    !> The @c intent(out) on @c state resets it to its default-initialized values on entry, so overrides need not call this.
+    function cm_init_hardening_state(this, state) result(stat)
         class(ConstitutiveModel), intent(in):: this
-        class(HardeningState), intent(out):: state
+        class(HardeningState), target, intent(out):: state
+        type(Status):: stat !! `CRYSP_OK`, or `CRYSP_ERR_TYPE` if @c state does not belong to this model.
+    end function
 
-        allocate(state%crss(2, size(this%taylor_coeffs, 2)))
-    end subroutine
+    !> Build the CRSS matrix as the CRSS in positive and negative slip direction on each slip system.
+    !>
+    !> Implemented as a getter to allow hardening models to build the matrix from whatever internal state.
+    !> In practice, many models have identical CRSS for all systems, so storing the whole matrix as state would be overkill.
+    !> The default, for a model without hardening, is a constant CRSS of 1 on all slip systems.
+    function cm_get_crss(this, hard_stat, crss) result(stat)
+        class(ConstitutiveModel), intent(in):: this
+        class(HardeningState), target, intent(in):: hard_stat
+        real(DP), dimension(2, size(this%taylor_coeffs, 2)), intent(out):: crss !! CRSS in positive (1) and negative (2) slip direction
+        type(Status):: stat                                                     !! `CRYSP_OK`, or `CRYSP_ERR_TYPE` if @c hard_stat
+                                                                                !! does not belong to this model.
+
+        crss = 1._DP
+    end function
 
     !> Default @c deform: no hardening, so the state is left untouched.
     function cm_deform(this, state, time, slip_rates) result(stat)
@@ -129,7 +146,7 @@ contains
 
     end function
 
-    !> Default @c make_hardening_state: a plain [[HardeningState]] holding only the CRSS.
+    !> Default @c make_hardening_state: a plain [[HardeningState]], which holds no data.
     function cm_make_hardening_state() result(state)
         class(HardeningState), allocatable:: state
 

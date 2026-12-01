@@ -31,6 +31,7 @@ module voce
     contains
         procedure:: describe => voce_describe
         procedure:: init                    => voce_init                    !! Inherited from [[ConstitutiveModel]]
+        procedure:: get_crss => voce_get_crss
         procedure:: deform                  => voce_deform                  !! Inherited from [[ConstitutiveModel]]
         procedure, nopass:: make_hardening_state => voce_make_state
         procedure:: init_hardening_state => voce_init_state
@@ -94,6 +95,9 @@ contains
         desc%element_state = [desc%element_state, &
                               StateDescriptor("Total slip", &
                                               "Sum of total slip across all slip systems", &
+                                              TYPE_REAL, 0), &
+                              StateDescriptor("CRSS", &
+                                              "Critical resolved shear stress applied to all slip systems", &
                                               TYPE_REAL, 0)]
     end function
 
@@ -126,6 +130,21 @@ contains
         this%stages(2)%T1 = this%stages(2)%TS + (TAUT-this%stages(2)%TS) * exp(this%stages(2)%TH*this%transition_slip/this%stages(2)%TS)
     end subroutine
 
+    !> See [[ConstitutiveModel:get_crss]]
+    function voce_get_crss(this, hard_stat, crss) result(stat)
+        class(ConstitutiveModelVoce), intent(in):: this
+        class(HardeningState), target, intent(in):: hard_stat
+        real(DP), dimension(2, size(this%taylor_coeffs, 2)), intent(out):: crss
+        type(Status):: stat
+
+        type(IsotropicState), pointer:: state_ptr
+
+        stat = to_isotropic_state(hard_stat, state_ptr)
+        if (failed(stat)) return
+
+        crss = state_ptr%crss
+    end function
+
     !> See [[ConstitutiveModel:deform]]
     function voce_deform(this, state, time, slip_rates) result(stat)
         class(ConstitutiveModelVoce),  intent(inout):: this
@@ -156,13 +175,19 @@ contains
         allocate(IsotropicState::state)
     end function
 
-    subroutine voce_init_state(this, state)
+    !> See [[ConstitutiveModel:init_hardening_state]]
+    function voce_init_state(this, state) result(stat)
         class(ConstitutiveModelVoce), intent(in):: this
-        class(HardeningState), intent(out):: state
+        class(HardeningState), target, intent(out):: state
+        type(Status):: stat
 
-        call this%ConstitutiveModel%init_hardening_state(state)
-        state%crss = this%stages(1)%T1
-    end subroutine
+        type(IsotropicState), pointer:: state_ptr
+
+        stat = to_isotropic_state(state, state_ptr)
+        if (failed(stat)) return
+
+        state_ptr%crss = this%stages(1)%T1
+    end function
 
     function voce_serialize(this) result(params)
         class(ConstitutiveModelVoce), target, intent(in):: this

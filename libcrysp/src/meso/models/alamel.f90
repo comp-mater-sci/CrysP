@@ -7,8 +7,6 @@ module alamel
     use base_defs
     use conversions
     use crysp_grain
-    use relaxation_module
-    use crysp_cluster
     use crysp_status
     use taylor_ambiguity
     use crysp_micro
@@ -26,7 +24,27 @@ module alamel
     character(*), parameter:: MOD_NAME = 'alamel'   !! Module name for easy logging.
 
     integer, parameter:: MODEL_STATE_SIZE = 1   !! deformation_gradient
-    integer, parameter:: CLUSTER_STATE_SIZE = 9 !! 3 own fields + 3 per relaxation, see [[relaxation_serialize]]
+    integer, parameter:: CLUSTER_STATE_SIZE = 2 !! ind_basis_systems, initial_boundary_normal; relaxations are derived on deserialize
+
+    !Definition of relaxations in boundary frame
+    integer, dimension(3, 3, 2), parameter:: RELAXATIONS = reshape([0, 0, 0, &
+                                                                    0, 0, 0, &
+                                                                    1, 0, 0, &
+                                                                    0, 0, 0, &
+                                                                    0, 0, 0, &
+                                                                    0, 1, 0], shape(RELAXATIONS))
+
+    !> Taylor and spin coefficients corresponding to a relaxation
+    !>
+    !> Taylor coefficients are 10D vector because the basis matrix they will be used in has 10 rows (5 per grain)
+    !> Elements 1:5 represent the relaxation in the frame of grain 1, elements 6:10 represent it in the frame of grain 2.
+    !> Spin coefficients are defined in a similar manner for consistency.
+    type:: Relaxation
+        real(DP), dimension(10):: taylor_coeffs
+        real(DP), dimension(6):: spin_coeffs
+    end type
+
+
 
     !> Cluster used by the ALAMEL model.
     type, extends(Cluster):: AlamelCluster
@@ -39,6 +57,7 @@ module alamel
     contains
         procedure:: serialize => alamel_cluster_serialize
         procedure:: deserialize => alamel_cluster_deserialize
+        procedure:: update_relaxations => alamel_cluster_update
     end type
 
     !> Implementation of the ALAMEL model
@@ -46,7 +65,7 @@ module alamel
         real(DP), dimension(3, 3):: deformation_gradient                    !! Description of the current grain shape (at the beginning of the current time step). Considered identical for all grains.
     contains
         procedure:: describe               => alamel_describe
-        procedure, nopass:: make_cluster => alamel_make_cluster
+        procedure:: make_cluster => alamel_make_cluster
         procedure:: init                   => alamel_init                   !! Inherited from [[MesoModel]]
         procedure:: get_stress             => alamel_get_stress             !! Inherited from [[MesoModel]]
         procedure:: apply_step             => alamel_deform                 !! Inherited from [[MesoModel]]
@@ -81,10 +100,12 @@ contains
                                             TYPE_REAL, 2)]
     end function
 
-    function alamel_make_cluster() result(clstr)
+    function alamel_make_cluster(this) result(clstr)
+        class(AlamelModel), target, intent(in):: this
         class(Cluster), allocatable:: clstr
 
         allocate(AlamelCluster:: clstr)
+        clstr%model => this
     end function
 
     !> Convert the type of a provided generic cluster to AlamelCluster
@@ -109,7 +130,7 @@ contains
 
     !> See [[MesoModel:init]]
     subroutine alamel_init(this, grains, params, clusters)
-        class(AlamelModel), intent(inout):: this
+        class(AlamelModel), target, intent(inout):: this
         type(Grain), dimension(:), intent(in):: grains
         type(Parameter), dimension(:), intent(in):: params
         class(Cluster), dimension(:), allocatable, intent(out):: clusters
@@ -133,16 +154,16 @@ contains
         type is (AlamelCluster)
             j = 1
             do i = 1, size(clusters)
+                clusters(i)%model => this
                 clusters(i)%grains = grains(2*(i-1)+1:2*i)
                 clusters(i)%initial_boundary_normal = spherical_to_cartesian(boundaries(:,j))
                 n_systems_first_grain = size(clusters(i)%grains(1)%phase%model%taylor_coeffs, 2)
                 do k = 1, 2
                     ind_basis_systems_grain = clusters(i)%grains(k)%phase%model%basis
                     clusters(i)%ind_basis_systems((k-1)*5+1:k*5) = ind_basis_systems_grain + (k-1)*n_systems_first_grain
-                    call clusters(i)%relaxations(k)%init(k)
                 end do
+                call clusters(i)%update_relaxations()
                 clusters(i)%inverse_basis = invert(get_basis(clusters(i)))
-                call update_relaxations(clusters(i), this%deformation_gradient)
                 clusters(i)%weight = cluster_weight(clusters(i), this%deformation_gradient)
                 j = merge(1, j+1, j == size(boundaries, 2))
             end do
@@ -159,7 +180,7 @@ contains
         integer:: i
 
         do i = 1, size(cluster_%grains)
-            n_systems(i) = size(cluster_%grains(i)%hardening_state%crss, 2)
+            n_systems(i) = size(cluster_%grains(i)%phase%model%taylor_coeffs, 2)
         end do
     end function
 
@@ -222,22 +243,31 @@ contains
     end function
 
     !> Assemble the CRSS of the individual grains and relaxations into a single matrix.
-    pure function get_crss(alamel_cluster) result(crss)
+    !> Not pure: the CRSS getters of the constitutive models are dynamically dispatched and not pure.
+    function get_crss(alamel_cluster, crss) result(stat)
         type(AlamelCluster), intent(in):: alamel_cluster
-        real(DP), dimension(2, total_systems(alamel_cluster)):: crss
+        real(DP), dimension(2, total_systems(alamel_cluster)), intent(out):: crss
+        type(Status):: stat
 
-        integer:: n_systems(2)
+        integer:: n_systems(2), &
+                  i, &
+                  offset
 
         n_systems = get_n_systems(alamel_cluster)
 
-        crss(:,1:n_systems(1)) = alamel_cluster%grains(1)%hardening_state%crss
-        crss(:, n_systems(1)+1:sum(n_systems)) = alamel_cluster%grains(2)%hardening_state%crss
+        do i=1,2
+            offset = n_systems(1) * (i-1)
+            associate (gr => alamel_cluster%grains(i))
+                stat = gr%phase%model%get_crss(gr%hardening_state, crss(:,offset+1:offset+n_systems(i)))
+            end associate
+            if (failed(stat)) return
+        end do
         crss(:, sum(n_systems)+1:) = 0._DP
     end function
 
     !> See [[MesoModel:get_stress]]
     function alamel_get_stress(this, cluster_, v_grad, stress) result(stat)
-        class(AlamelModel), intent(in):: this
+        class(AlamelModel), target, intent(in):: this
         class(Cluster), target, intent(inout):: cluster_
         real(DP), dimension(3, 3), intent(in):: v_grad
         real(DP), dimension(3, 3), intent(out):: stress
@@ -245,7 +275,8 @@ contains
 
         real(DP), dimension(total_systems(cluster_)):: slip_rates, &
                                                        rss
-        real(DP), dimension(10):: stress_cluster
+        real(DP):: stress_cluster(10), &
+                   crss(2,total_systems(cluster_))
         type(AlamelCluster), pointer:: cluster_ptr
 
         stress = 0._DP
@@ -253,10 +284,12 @@ contains
         !Convert to type AlamelCluster to gain access to model-specific fields
         stat = to_alamel_cluster(cluster_, cluster_ptr)
         if (failed(stat)) return
+        stat = get_crss(cluster_ptr, crss)
+        if (failed(stat)) return
 
         stat = simplex_solve(get_taylor_coeffs(cluster_ptr), &
                              calc_imposed_strain_rate(cluster_ptr, v_grad), &
-                             get_crss(cluster_ptr), &
+                             crss, &
                              cluster_ptr%inverse_basis, &
                              cluster_ptr%ind_basis_systems, &
                              slip_rates, &
@@ -279,7 +312,7 @@ contains
 
     !> See [[MesoModel:apply_step]]
     function alamel_deform(this, cluster_, velocity_gradient, time, stress, slip) result(stat)
-        class(AlamelModel), intent(in):: this
+        class(AlamelModel), target, intent(in):: this
         class(Cluster), target,   intent(inout):: cluster_
         real(DP), dimension(3,3), intent(in):: velocity_gradient
         real(DP),                 intent(in):: time
@@ -287,7 +320,8 @@ contains
         real(DP),                 intent(out):: slip
         type(Status):: stat
 
-        real(DP):: strain_grain(5), &
+        real(DP):: basis(10,10), &
+                   strain_grain(5), &
                    strain_relaxations(5), &
                    slip_grain, &
                    spin_coeffs_relaxations(3, 2), &
@@ -299,7 +333,10 @@ contains
                    deformation_relax(5), &
                    v_grad_relax(3,3), &
                    v_grad_grain(3,3), &
-                   stress_grain(3,3)
+                   stress_grain(3,3), &
+                   new_vec(10), &
+                   dummy(10), &
+                   crss(2,total_systems(cluster_))
         integer::  i, j, &
                    n_systems(2), &
                    n_active_simplex, &
@@ -316,6 +353,8 @@ contains
 
         stat = to_alamel_cluster(cluster_, cluster_ptr)
         if (failed(stat)) return
+        stat = get_crss(cluster_ptr, crss)
+        if (failed(stat)) return
 
         n_systems = get_n_systems(cluster_)
         offset_relaxations = sum(n_systems)
@@ -326,7 +365,7 @@ contains
 
         stat = simplex_solve(taylor_coeffs, &
                              imposed_strain_rate, &
-                             get_crss(cluster_ptr), &
+                             crss, &
                              cluster_ptr%inverse_basis, &
                              cluster_ptr%ind_basis_systems, &
                              slip_rates, &
@@ -389,7 +428,17 @@ contains
         end do
 
         !Update cluster state to be consistent with the end of the time step.
-        call update_relaxations(cluster_ptr, this%deformation_gradient)
+        call cluster_ptr%update_relaxations()
+        !For ALAMEL we may assume that the relaxations are part of the basis and they change with every time step. Therefore we
+        !must always recalculate the inverse basis.
+        basis = get_basis(cluster_ptr)
+        do i = 1, 10
+            if (cluster_ptr%ind_basis_systems(i) > sum(get_n_systems(cluster_ptr)))then
+                new_vec = matmul(cluster_ptr%inverse_basis, basis(:,i))
+                call update_inverse_basis(cluster_ptr%inverse_basis, new_vec, i, dummy)
+            end if
+        end do
+
         cluster_ptr%weight = cluster_weight(cluster_ptr, this%deformation_gradient)
     end function
 
@@ -451,22 +500,23 @@ contains
     end function
 
     !> Update the orientation of the relaxation after deformation.
-    subroutine update_relaxations(alamel_cluster, def_grad)
-        type(AlamelCluster), intent(inout):: alamel_cluster
-        real(DP), dimension(3, 3), intent(in):: def_grad
+    subroutine alamel_cluster_update(this)
+        class(AlamelCluster), intent(inout):: this
 
-        real(DP):: boundary_to_crystal(3, 3, 2), &
-                   new_vec(10), &
-                   dummy(10), &
+        real(DP):: boundary_to_crystal(3, 3), &
+                   relaxation_crystal_frame(3,3), &
                    new_boundary_frame(3, 3), &
                    basis(10, 10), &
                    vec(3)
-        integer:: i
+        integer:: i,j
 
         !Construct current boundary frame from the initial normal and deformation gradient:
 
-        !We can use nanson's formula to map the reference boundary normal to the current one:
-        new_boundary_frame(:,3) = deform_normal_direction(alamel_cluster%initial_boundary_normal, def_grad)
+        select type (model => this%model)
+            type is (AlamelModel)
+                !We can use nanson's formula to map the reference boundary normal to the current one:
+                new_boundary_frame(:,3) = deform_normal_direction(this%initial_boundary_normal, model%deformation_gradient)
+        end select
         !The second vector is orthogonal to the normal, so take cross product with arbitrary vector
         !Make sure the arbitrary vector is not pointing in the same direction as the reference vector.
         vec = 0.0
@@ -480,21 +530,17 @@ contains
         !Transform relaxation from boundary frame to crystal frame
         !Composed of rotation from boundary to global frame and then from global to crystal frame.
         do i = 1, 2
-            boundary_to_crystal(:,:,i) = transformation_matrix(new_boundary_frame, alamel_cluster%grains(i)%orientation)
-        end do
+            boundary_to_crystal = transformation_matrix(new_boundary_frame, this%grains(i)%orientation)
+            do j=1,2
 
-        !For ALAMEL we may assume that the relaxations are part of the basis and they change with every time step. Therefore we
-        !must always recalculate the inverse basis.
-        do i = 1, 2
-            call alamel_cluster%relaxations(i)%update(boundary_to_crystal)
-        end do
-
-        basis = get_basis(alamel_cluster)
-        do i = 1, 10
-            if (alamel_cluster%ind_basis_systems(i)> sum(get_n_systems(alamel_cluster)))then
-                new_vec = matmul(alamel_cluster%inverse_basis, basis(:,i))
-                call update_inverse_basis(alamel_cluster%inverse_basis, new_vec, i, dummy)
-            end if
+                relaxation_crystal_frame = real(RELAXATIONS(:,:,j), DP) .toframe. boundary_to_crystal
+                !Invert direction of relaxations for second grain
+                if (i == 2) relaxation_crystal_frame = -relaxation_crystal_frame
+                !Rotational component of relaxation
+                this%relaxations(j)%spin_coeffs(3*(i-1)+1:3*i) = tensor_to_spin(relaxation_crystal_frame)
+                !Deviatoric component of relaxation
+                this%relaxations(j)%taylor_coeffs(5*(i-1)+1:5*i) = tensor_to_deviatoric(relaxation_crystal_frame)
+            end do
         end do
     end subroutine
 
@@ -519,8 +565,7 @@ contains
         class(AlamelCluster), target, intent(in):: this
         type(Parameter), dimension(:), allocatable:: params
 
-        integer:: offset, &
-                  i
+        integer:: offset
         type(Parameter), dimension(:), allocatable:: sub
 
         sub = this%Cluster%serialize()
@@ -531,32 +576,24 @@ contains
 
         params(offset+1) = this%ind_basis_systems
         params(offset+2) = this%initial_boundary_normal
-        params(offset+3) = this%inverse_basis
-        offset = offset + 3
-        do i=1,2
-            sub = this%relaxations(i)%serialize()
-            params(offset+1:offset+size(sub)) = sub
-            offset = offset + size(sub)
-        end do
     end function
 
+    !> Deserialize the cluster.
+    !>
+    !> Model pointer must be set.
     subroutine alamel_cluster_deserialize(this, params)
         class(AlamelCluster), target, intent(inout):: this
         type(Parameter), dimension(:), intent(in):: params
 
-        integer:: offset, &
-                  i
+        integer:: offset
 
         offset = size(params)-CLUSTER_STATE_SIZE
         call this%Cluster%deserialize(params(:offset))
 
         this%ind_basis_systems = params(offset+1)
         this%initial_boundary_normal = params(offset+2)
-        this%inverse_basis = params(offset+3)
-        offset = offset + 3
-        do i=1,2
-            call this%relaxations(i)%deserialize(params(offset+1:offset+3))
-            offset = offset + 3
-        end do
+
+        call this%update_relaxations()
+        this%inverse_basis = invert(get_basis(this))
     end subroutine
 end module

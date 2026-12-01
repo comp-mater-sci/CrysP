@@ -144,7 +144,6 @@ static CryspModelData copy_model_data(const CryspModelData *src) {
 
 static CryspHardeningState copy_hardening_state(const CryspHardeningState *src) {
     CryspHardeningState dest = *src;
-    dest.crss = copy_buffer(src->crss, 2 * (size_t)src->n_systems * sizeof(double));
     dest.params = copy_parameters(src->n_params, src->params);
     return dest;
 }
@@ -310,16 +309,14 @@ static void test_new_material(void) {
         check(mat.phases[0].hardening_model_state.id == voce && mat.phases[1].hardening_model_state.id == dsh_edge,
               "material: phases have the requested hardening model IDs");
 
-    int n_grains = 0, bad_phase = 0, bad_systems = 0;
+    int n_grains = 0, bad_phase = 0;
     for (int c = 0; c < mat.n_clusters; c++)
         for (int g = 0; g < mat.clusters[c].n_grains; g++, n_grains++) {
             CryspGrain *grain = &mat.clusters[c].grains[g];
             if (grain->phase < mat.phases || grain->phase >= mat.phases + mat.n_phases) bad_phase++;
-            else if (grain->hardening_state.n_systems != grain->phase->n_systems) bad_systems++;
         }
     check(n_grains == 2 * N_GRAINS, "material: expected %d grains, got %d", 2 * N_GRAINS, n_grains);
     check(bad_phase == 0, "material: every grain's phase points into the material's phases (%d do not)", bad_phase);
-    check(bad_systems == 0, "material: every hardening state has as many slip systems as its phase");
     crysp_destroy_material(&mat);
 }
 
@@ -336,18 +333,24 @@ static void test_errors(void) {
           "invalid meso model: message names the ID, got '%s'", stat.message);
 }
 
+/* CRSS of a grain backed by Voce: its isotropic state serializes [total slip, CRSS]. */
+static double voce_crss(const CryspGrain *grain) {
+    return *(const double *)grain->hardening_state.params[1].data;
+}
+
 static void test_simulation(void) {
     CryspMaterial mat;
     if (!check_ok(new_material(alamel, &mat), "crysp_new_material")) return;
 
-    const CryspHardeningState *hs = &mat.clusters[0].grains[0].hardening_state;
-    double crss_before = hs->crss[0];
+    const CryspGrain *grain = &mat.clusters[0].grains[0];
+    check(grain->phase->hardening_model_state.id == voce, "simulation: the first grain is backed by Voce");
+    double crss_before = voce_crss(grain);
     double strain_mode[1][3][3] = {{{1., 0., 0.}, {0., -1., 0.}, {0., 0., 0.}}}, stress[1][3][3], stress_again[1][3][3];
 
     if (check_ok(crysp_simulate_strain_modes(&mat, 1, strain_mode, stress), "crysp_simulate_strain_modes") &&
         check_ok(crysp_simulate_strain_modes(&mat, 1, strain_mode, stress_again), "crysp_simulate_strain_modes (again)")) {
         check(memcmp(stress, stress_again, sizeof stress) == 0, "simulate_strain_modes: nothing carried back between calls");
-        check(hs->crss[0] == crss_before, "simulate_strain_modes: the material is not modified");
+        check(voce_crss(grain) == crss_before, "simulate_strain_modes: the material is not modified");
     }
 
     /* Two modes at once give the same result as each on its own: modes are n_modes 3x3 tensors, one after the other. */
@@ -419,11 +422,12 @@ static void test_deformation(void) {
 
     /* A copy built by the caller with malloc: libCrysP must accept and release it like its own. */
     CryspMaterial copy = copy_material(&mat);
-    double crss_before = mat.clusters[0].grains[0].hardening_state.crss[0];
+    check(mat.clusters[0].grains[0].phase->hardening_model_state.id == voce, "deformation: the first grain is backed by Voce");
+    double crss_before = voce_crss(&mat.clusters[0].grains[0]);
 
     double taylor_factor, copy_taylor_factor;
     if (deform(&mat, "strain driven deformation", &taylor_factor)) {
-        check(mat.clusters[0].grains[0].hardening_state.crss[0] != crss_before,
+        check(voce_crss(&mat.clusters[0].grains[0]) != crss_before,
               "strain driven deformation: the deformed state is written back to the material");
         if (deform(&copy, "strain driven deformation (caller-built material)", &copy_taylor_factor))
             check(near(copy_taylor_factor, taylor_factor, 1e-9),

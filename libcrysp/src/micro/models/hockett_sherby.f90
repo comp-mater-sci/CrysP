@@ -26,6 +26,7 @@ module hockett_sherby
     contains
         procedure:: describe => hs_describe
         procedure:: init                    => hs_init                !! Inherited from [[ConstitutiveModel]]
+        procedure:: get_crss => hs_get_crss
         procedure:: deform                  => hs_deform              !! Inherited from [[ConstitutiveModel]]
         procedure, nopass:: make_hardening_state => hs_make_state
         procedure:: init_hardening_state => hs_init_state
@@ -73,6 +74,9 @@ contains
         desc%element_state = [desc%element_state, &
                               StateDescriptor("Total slip", &
                                               "Sum of total slip across all slip systems", &
+                                              TYPE_REAL, 0), &
+                              StateDescriptor("CRSS", &
+                                              "Critical resolved shear stress applied to all slip systems", &
                                               TYPE_REAL, 0)]
     end function
 
@@ -89,6 +93,21 @@ contains
         this%b =       params(3)
         this%n =       params(4)
     end subroutine
+
+    !> See [[ConstitutiveModel:get_crss]]
+    function hs_get_crss(this, hard_stat, crss) result(stat)
+        class(ConstitutiveModelHockettSherby), intent(in):: this
+        class(HardeningState), target, intent(in):: hard_stat
+        real(DP), dimension(2, size(this%taylor_coeffs, 2)), intent(out):: crss
+        type(Status):: stat
+
+        type(IsotropicState), pointer:: state_ptr
+
+        stat = to_isotropic_state(hard_stat, state_ptr)
+        if (failed(stat)) return
+
+        crss = state_ptr%crss
+    end function
 
     !> See [[ConstitutiveModel:deform]]
     function hs_deform(this, state, time, slip_rates) result(stat)
@@ -114,13 +133,19 @@ contains
         allocate(IsotropicState::state)
     end function
 
-    subroutine hs_init_state(this, state)
+    !> See [[ConstitutiveModel:init_hardening_state]]
+    function hs_init_state(this, state) result(stat)
         class(ConstitutiveModelHockettSherby), intent(in):: this
-        class(HardeningState), intent(out):: state
+        class(HardeningState), target, intent(out):: state
+        type(Status):: stat
 
-        call this%ConstitutiveModel%init_hardening_state(state)
-        state%crss = this%tau_0
-    end subroutine
+        type(IsotropicState), pointer:: state_ptr
+
+        stat = to_isotropic_state(state, state_ptr)
+        if (failed(stat)) return
+
+        state_ptr%crss = this%tau_0
+    end function
 
     function hs_serialize(this) result(params)
         class(ConstitutiveModelHockettSherby), target, intent(in):: this

@@ -46,7 +46,7 @@ contains
         class(Grain), intent(inout):: this
         real(DP), dimension(3,3), intent(in):: v_grad !! Externally imposed velocity gradient.
         real(DP), intent(in):: t
-        real(DP), dimension(size(this%hardening_state%crss,2)), intent(in):: slip_rates
+        real(DP), dimension(:), intent(in):: slip_rates
         real(DP), dimension(3,3), intent(in):: stress !! Stress in the global frame
         type(Status):: stat
 
@@ -54,10 +54,12 @@ contains
                    rot_inc(3,3), &
                    imposed_spin_rate(3,3), &
                    orientation_old(3,3), &
-                   crss_old(2, size(this%hardening_state%crss,2)), &
+                   crss_old(2, size(slip_rates)), &
+                   crss_new(2, size(slip_rates)), &
                    stress_new(3,3)
 
-        crss_old = this%hardening_state%crss
+        stat = this%phase%model%get_crss(this%hardening_state, crss_old)
+        if (failed(stat)) return
         orientation_old = this%orientation
 
         !Spin consists of a part counteracting the spin component of the slip systems and imposed spin rate
@@ -75,7 +77,9 @@ contains
         if (failed(stat)) return
 
         !Upper bound on stress increment is max relative increment of CRSS multiplied by rotated stress tensor.
-        stress_new = maxval(this%hardening_state%crss/crss_old) * (stress .toframe. transformation_matrix(this%orientation, orientation_old))
+        stat = this%phase%model%get_crss(this%hardening_state,crss_new)
+        if (failed(stat)) return
+        stress_new = maxval(crss_new/crss_old) * (stress .toframe. transformation_matrix(this%orientation, orientation_old))
         this%stress_increment = norm2(stress_new-stress) / norm2(stress)
     end function
 end module

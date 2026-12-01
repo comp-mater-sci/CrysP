@@ -4,6 +4,7 @@ module crysp_micro_c
     use crysp_micro
     use crysp_constitutive_model
     use crysp_grain
+    use conversions, only: euler_to_rotation_matrix, rotation_matrix_to_euler_angles
 
     implicit none
 
@@ -17,8 +18,6 @@ module crysp_micro_c
     !> C-compatible counterpart of [[HardeningState]]. `params` holds the state added by the concrete hardening state, as produced
     !> by its `serialize`.
     type, bind(C):: HardeningState_C
-        integer(C_INT):: n_systems
-        type(C_PTR):: crss     !! n_systems * 2 * double
         integer(C_INT):: n_params
         type(C_PTR):: params !! n_params * type(Parameter_C)
     end type
@@ -27,7 +26,10 @@ module crysp_micro_c
     !> [[Phase]].
     type, bind(C):: Grain_C
         type(C_PTR):: phase !! type(ConstitutiveModel_C).
-        real(C_DOUBLE), dimension(3,3):: orientation
+        real(C_DOUBLE), dimension(3):: orientation !! Euler angles in Bunge convention
+                                                   !! Slight cheat because on the Fortran side we store rotation matrices instead.
+                                                   !! However, for callers, Euler angles are more useful and we need to doa full
+                                                   !! conversion step for C callers anyway.
         real(C_DOUBLE):: stress_increment
         type(HardeningState_C):: hardening_state
     end type
@@ -85,7 +87,7 @@ contains
         type(Grain), intent(in):: gr
 
         gr_c%phase = C_NULL_PTR !Resolved at material level.
-        gr_c%orientation = real(gr%orientation,C_DOUBLE)
+        gr_c%orientation = real(rotation_matrix_to_euler_angles(gr%orientation),C_DOUBLE)
         gr_c%stress_increment = real(gr%stress_increment, C_DOUBLE)
         gr_c%hardening_state = gr%hardening_state
     end subroutine
@@ -95,7 +97,7 @@ contains
         type(Grain), intent(inout):: gr
         type(Grain_C), intent(in):: gr_c
 
-        gr%orientation = real(gr_c%orientation, DP)
+        gr%orientation = real(euler_to_rotation_matrix(gr_c%orientation), DP)
         gr%stress_increment = real(gr_c%stress_increment, DP)
         gr%hardening_state = gr%phase%model%make_hardening_state()
         gr%hardening_state = gr_c%hardening_state
@@ -160,17 +162,10 @@ contains
         type(HardeningState_C), intent(out):: hard_stat_c
         class(HardeningState), intent(in):: hard_stat
 
-        integer:: i, n_systems
-        real(C_DOUBLE), dimension(:,:), pointer:: crss
+        integer:: i
         type(Parameter), dimension(:), allocatable:: params
         type(Parameter_C):: mold
         type(Parameter_C), dimension(:), pointer:: params_c
-
-        n_systems = size(hard_stat%crss, 2)
-        hard_stat_c%n_systems = int(n_systems, C_INT)
-        hard_stat_c%crss = malloc(int(2 * n_systems, C_SIZE_T) * c_sizeof(0._C_DOUBLE))
-        call c_f_pointer(hard_stat_c%crss, crss, [2, n_systems])
-        crss = real(hard_stat%crss, C_DOUBLE)
 
         params = hard_stat%serialize()
         hard_stat_c%n_params = int(size(params), C_INT)
@@ -187,12 +182,8 @@ contains
         type(HardeningState_C), intent(in):: hard_stat_c
 
         integer:: i
-        real(C_DOUBLE), dimension(:,:), pointer:: crss
         type(Parameter), dimension(:), allocatable:: params
         type(Parameter_C), dimension(:), pointer:: params_c
-
-        call c_f_pointer(hard_stat_c%crss, crss, [2, int(hard_stat_c%n_systems)])
-        hard_stat%crss = real(crss, DP)
 
         allocate(params(hard_stat_c%n_params))
         call c_f_pointer(hard_stat_c%params, params_c, [int(hard_stat_c%n_params)])
@@ -202,14 +193,13 @@ contains
         call hard_stat%deserialize(params)
     end subroutine
 
-    !> Release the CRSS and the parameters of a C-compatible hardening state.
+    !> Release the parameters of a C-compatible hardening state.
     subroutine hard_stat_c_destroy(hard_stat_c) bind(C, name='crysp_destroy_hardening_state')
         type(HardeningState_C), intent(in):: hard_stat_c
 
         integer:: i
         type(Parameter_C), dimension(:), pointer:: params
 
-        call free(hard_stat_c%crss)
         call c_f_pointer(hard_stat_c%params, params, [int(hard_stat_c%n_params)])
         do i = 1, size(params)
             call parameter_c_destroy(params(i))
