@@ -24,6 +24,12 @@ module crysp_macro_c
         type(C_PTR):: clusters  !! n_clusters * type(Cluster_C)
     end type
 
+    !> C-compatible counterpart of [[TextureUpdate]].
+    type, bind(C):: TextureUpdate_C
+        integer(C_INT):: grain_index                !! 0-based index of the grain in the material, in [[material_get_texture]] order.
+        real(C_DOUBLE), dimension(3):: orientation  !! New Euler angles in Bunge convention, in degrees.
+    end type
+
     !> C-compatible counterpart of [[Increment]].
     type, bind(C):: Increment_C
         real(C_DOUBLE), dimension(3,3):: velocity_gradient
@@ -33,8 +39,8 @@ module crysp_macro_c
         real(C_DOUBLE):: vm_strain
         real(C_DOUBLE), dimension(3,3):: stress
         real(C_DOUBLE):: taylor_factor
-        integer(C_INT):: n_grains
-        type(C_PTR):: texture                   !! `3*n_grains` ints: the Euler angles of each grain in degrees.
+        integer(C_INT):: n_texture_updates
+        type(C_PTR):: texture_updates            !! `n_texture_updates * type(TextureUpdate_C)`, or null if there are none.
     end type
 
     !> See [[crysp_utils_c]].
@@ -144,8 +150,10 @@ contains
         type(Increment_C), intent(out):: inc_c
         type(Increment), intent(in):: inc
 
-        integer:: n_grains
-        integer(C_INT), dimension(:,:), pointer:: texture
+        integer:: i, &
+                  n_updates
+        type(TextureUpdate_C):: mold
+        type(TextureUpdate_C), dimension(:), pointer:: updates
 
         inc_c%velocity_gradient = real(inc%velocity_gradient, C_DOUBLE)
         inc_c%stress_mode_deviation = real(inc%stress_mode_deviation, C_DOUBLE)
@@ -155,12 +163,22 @@ contains
         inc_c%stress = real(inc%stress, C_DOUBLE)
         inc_c%taylor_factor = real(inc%taylor_factor, C_DOUBLE)
 
-        n_grains = size(inc%texture, 2)
-        inc_c%n_grains = int(n_grains, C_INT)
+        n_updates = size(inc%texture_evolution)
+        inc_c%n_texture_updates = int(n_updates, C_INT)
 
-        inc_c%texture = malloc(int(3*n_grains, C_SIZE_T) * c_sizeof(1_C_INT))
-        call c_f_pointer(inc_c%texture, texture, [3, n_grains])
-        texture = int(inc%texture, C_INT)
+        !Most increments rotate no grain past the reporting threshold, so an empty list is the common case. Report it as a null
+        !pointer rather than relying on what malloc(0) returns.
+        if (n_updates == 0) then
+            inc_c%texture_updates = C_NULL_PTR
+            return
+        end if
+
+        inc_c%texture_updates = malloc(int(n_updates, C_SIZE_T) * c_sizeof(mold))
+        call c_f_pointer(inc_c%texture_updates, updates, [n_updates])
+        do i = 1, n_updates
+            updates(i)%grain_index = int(inc%texture_evolution(i)%grain_index - 1, C_INT) !0-based on the C side.
+            updates(i)%orientation = real(inc%texture_evolution(i)%orientation, C_DOUBLE)
+        end do
     end subroutine
 
     !> Release the meso model state, phases and clusters of a C-compatible material, including everything they own.
@@ -190,6 +208,6 @@ contains
     subroutine increment_c_destroy(inc_c) bind(C, name='crysp_destroy_increment')
         type(Increment_C), intent(in):: inc_c
 
-        call free(inc_c%texture)
+        call free(inc_c%texture_updates)
     end subroutine
 end module

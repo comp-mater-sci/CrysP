@@ -102,7 +102,7 @@ contains
                                                                              step%target_vm_strain, step%increments))
                     !Write new texture to file
                     n_incs = n_incs + size(step%increments)
-                    call write_texture_increment(texture_unit, n_incs, step%increments(size(step%increments))%texture)
+                    call write_texture_increment(texture_unit, n_incs, this%material%get_texture())
                 end if
 
                 !Write increments to file

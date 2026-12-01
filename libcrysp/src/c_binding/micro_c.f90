@@ -4,7 +4,7 @@ module crysp_micro_c
     use crysp_micro
     use crysp_constitutive_model
     use crysp_grain
-    use conversions, only: euler_to_rotation_matrix, rotation_matrix_to_euler_angles
+    use conversions, only: euler_to_rotation_matrix, rotation_matrix_to_euler
 
     implicit none
 
@@ -87,7 +87,7 @@ contains
         type(Grain), intent(in):: gr
 
         gr_c%phase = C_NULL_PTR !Resolved at material level.
-        gr_c%orientation = real(rotation_matrix_to_euler_angles(gr%orientation),C_DOUBLE)
+        gr_c%orientation = real(rotation_matrix_to_euler(gr%orientation),C_DOUBLE)
         gr_c%stress_increment = real(gr%stress_increment, C_DOUBLE)
         gr_c%hardening_state = gr%hardening_state
     end subroutine

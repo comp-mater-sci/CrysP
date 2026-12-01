@@ -60,7 +60,7 @@ This yields the following main output file:
 
 \includelineno example_asr_out.csv
 
-From this output, the evolution of the stress magnitude, R-value, strain mode, etc. can be derived. Moreover, the texture output file which ASR generates besides the main output file represents the material texture at the end of the simulation and provides insight into the texture evolution of the material.
+From this output, the evolution of the stress magnitude, R-value, strain mode, etc. can be derived. Moreover, the texture evolution file which ASR generates besides the main output file reports the material texture at the end of each deformation step and provides insight into the texture evolution of the material.
 */
 
 

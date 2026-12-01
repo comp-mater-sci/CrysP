@@ -67,6 +67,7 @@ contains
                    stress(5), &
                    stress_mode_deviation, &
                    def_grad(3,3)
+        real(DP), allocatable:: ref_texture(:,:,:)
 
         type(Increment), allocatable:: incs(:)
         type(IncrementFactory):: inc_fact
@@ -75,6 +76,7 @@ contains
         cur_vm_strain = 0._DP
         def_grad = UNIT_MATRIX_3X3
         strain_rate = target_stress_mode
+        ref_texture = mat%get_texture()
 
         do while (cur_vm_strain < target_vm_strain - TOLERANCE)
             stat = simulate_stress_mode(mat%meso_model, mat%clusters, target_stress_mode, strain_rate, stress, stress_mode_deviation)
@@ -84,7 +86,8 @@ contains
                           deviatoric_to_tensor(strain_rate), &
                           target_vm_strain - cur_vm_strain, &
                           incs, &
-                          target_stress_mode)
+                          target_stress_mode, &
+                          ref_texture)
             if (failed(stat)) return
 
             n_incs = size(incs)

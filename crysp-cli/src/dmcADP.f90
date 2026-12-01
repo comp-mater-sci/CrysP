@@ -103,7 +103,7 @@ contains
                     call handle_crysp_status(crysp_strain_driven_deformation(this%material, step%velocity_gradient, &
                                                                               step%target_strain, step%increments))
                     n_incs = n_incs + size(step%increments)
-                    call write_texture_increment(texture_unit, n_incs, step%increments(size(step%increments))%texture)
+                    call write_texture_increment(texture_unit, n_incs, this%material%get_texture())
                 end if
 
                 do i_inc = 1, size(step%increments)

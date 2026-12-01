@@ -99,7 +99,7 @@ module conversions
         !>
         !> Follows finite strain convention.
         !> Performs polar decomposition on the input tensor to eliminate its stretch component.
-        !> For an input that is already a proper rotation, use [[rotation_matrix_to_euler_angles]] instead.
+        !> For an input that is already a proper rotation, use [[rotation_matrix_to_euler]] instead.
         !> Inverse of [[euler_to_rotation_matrix]].
         module function deformation_gradient_to_euler(deformation_gradient) result(euler_angles)
             real(DP), dimension(3,3), intent(in):: deformation_gradient !! Deformation gradient whose rotational component is an
@@ -113,7 +113,7 @@ module conversions
         !> silently interpreted as rotation. Use [[deformation_gradient_to_euler]] for an input that may carry stretch; for a
         !> proper rotation the two agree and this one is about 5 times cheaper.
         !> Inverse of [[euler_to_rotation_matrix]].
-        module pure function rotation_matrix_to_euler_angles(rotation_matrix) result(euler_angles)
+        module pure function rotation_matrix_to_euler(rotation_matrix) result(euler_angles)
             real(DP), dimension(3,3), intent(in):: rotation_matrix !! Active rotation matrix, i.e. its columns are the rotated
                                                                    !! basis vectors expressed in the reference frame.
             real(DP), dimension(3):: euler_angles                  !! Euler angles in passive Bunge convention in radians.
@@ -328,10 +328,10 @@ contains
     end procedure
 
     module procedure deformation_gradient_to_euler
-        euler_angles = rotation_matrix_to_euler_angles(tensor_to_rotation(deformation_gradient))
+        euler_angles = rotation_matrix_to_euler(tensor_to_rotation(deformation_gradient))
     end procedure
 
-    module procedure rotation_matrix_to_euler_angles
+    module procedure rotation_matrix_to_euler
         real(DP):: cos_phi, &
                    third_column(3)
 
