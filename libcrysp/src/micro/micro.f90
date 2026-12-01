@@ -89,6 +89,13 @@ module crysp_micro
         module function micro_get_slip_systems() result(systems)
             type(SlipSystemDescriptor), dimension(:), allocatable:: systems
         end function
+
+        !> Get the Miller indices of the slip systems of a deformation mechanism.
+        module function micro_get_miller_indices(deformation_mechanism, miller_indices) result(stat)
+            integer, intent(in):: deformation_mechanism
+            integer, dimension(:,:,:), allocatable, intent(out):: miller_indices
+            type(Status):: stat
+        end function
     end interface
 
 end module
@@ -155,7 +162,7 @@ contains
     !> Get the list of miller indices associated to ta given deformation mechanism.
     !>
     !> The mechanism ID originates from the caller, so an unknown one yields `CRYSP_ERR_VAL` and leaves `miller_indices` unallocated.
-    function  get_miller_indices(deformation_mechanism, miller_indices) result(stat)
+    module function micro_get_miller_indices(deformation_mechanism, miller_indices) result(stat)
         use slip_systems
 
         integer, intent(in):: deformation_mechanism             !! ID of the deformation mechanism. Must exist in the enum above.
@@ -197,8 +204,9 @@ contains
             phase_ptr => phases(i)  ! Gfortran crashes when directly assigning into phases array
             stat = micro_get_model(phase_data(i)%model%id, phase_ptr%model)
             if (failed(stat)) return
-            stat = get_miller_indices(phase_data(i)%deformation_mechanism, miller_indices)
+            stat = micro_get_miller_indices(phase_data(i)%deformation_mechanism, miller_indices)
             if (failed(stat)) return
+            phases(i)%deformation_mechanism = phase_data(i)%deformation_mechanism
             call phases(i)%model%init(miller_indices, phase_data(i)%model%parameters)
 
             initial_state = phases(i)%model%make_hardening_state()

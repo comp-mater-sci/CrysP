@@ -19,7 +19,7 @@ module crysp_macro_c
     type, bind(C):: Material_C
         type(ModelData_C):: meso_model
         integer(C_INT):: n_phases
-        type(C_PTR):: phases  !! n_phases * type(ConstitutiveModel_C)
+        type(C_PTR):: phases  !! n_phases * type(Phase_C)
         integer(C_INT):: n_clusters
         type(C_PTR):: clusters  !! n_clusters * type(Cluster_C)
     end type
@@ -66,9 +66,9 @@ contains
         integer:: i, j, k, &
                   n_phases, &
                   n_clusters
-        type(ConstitutiveModel_C):: mold_phase
+        type(Phase_C):: mold_phase
         type(Cluster_C):: mold_cluster
-        type(ConstitutiveModel_C), dimension(:), pointer:: phases_ptr
+        type(Phase_C), dimension(:), pointer:: phases_ptr
         type(Cluster_C), dimension(:), pointer:: clusters_ptr
         type(Grain_C), dimension(:), pointer:: grains_ptr
 
@@ -79,7 +79,7 @@ contains
         mat_c%phases = malloc(int(n_phases, C_SIZE_T) * c_sizeof(mold_phase))
         call c_f_pointer(mat_c%phases, phases_ptr, [n_phases])
         do i = 1, n_phases
-            phases_ptr(i) = mat%phases(i)%model
+            phases_ptr(i) = mat%phases(i)
         end do
 
         n_clusters = size(mat%clusters)
@@ -109,7 +109,7 @@ contains
         integer:: i, j, k
         type(Status):: stat
         type(ModelData):: meso_model
-        type(ConstitutiveModel_C), dimension(:), pointer:: phases_ptr
+        type(Phase_C), dimension(:), pointer:: phases_ptr
         type(Cluster_C), dimension(:), pointer:: clusters_ptr
         type(Grain_C), dimension(:), pointer:: grains_ptr
 
@@ -123,8 +123,7 @@ contains
 
         allocate(mat%phases(size(phases_ptr)))
         do i = 1, size(phases_ptr)
-            stat = micro_get_model(int(phases_ptr(i)%hardening_model_state%id), mat%phases(i)%model)
-            mat%phases(i)%model = phases_ptr(i)
+            mat%phases(i) = phases_ptr(i)
         end do
 
         !Sourced rather than molded, so every cluster comes out of make_cluster pointing at mat%meso_model.
@@ -186,7 +185,7 @@ contains
         type(Material_C), intent(in):: mat_c
 
         integer:: i
-        type(ConstitutiveModel_C), dimension(:), pointer:: phases_ptr
+        type(Phase_C), dimension(:), pointer:: phases_ptr
         type(Cluster_C), dimension(:), pointer:: clusters_ptr
 
         call model_data_c_destroy(mat_c%meso_model)
@@ -199,7 +198,7 @@ contains
 
         call c_f_pointer(mat_c%phases, phases_ptr, [int(mat_c%n_phases)])
         do i = 1, size(phases_ptr)
-            call cm_c_destroy(phases_ptr(i))
+            call phase_c_destroy(phases_ptr(i))
         end do
         call free(mat_c%phases)
     end subroutine

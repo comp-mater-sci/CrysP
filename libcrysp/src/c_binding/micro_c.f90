@@ -25,7 +25,7 @@ module crysp_micro_c
     !> C-compatible counterpart of [[Grain]]. `phase` points into the material's C-side phase list, as [[Grain]] points to its
     !> [[Phase]].
     type, bind(C):: Grain_C
-        type(C_PTR):: phase !! type(ConstitutiveModel_C).
+        type(C_PTR):: phase !! type(Phase_C).
         real(C_DOUBLE), dimension(3):: orientation !! Euler angles in Bunge convention
                                                    !! Slight cheat because on the Fortran side we store rotation matrices instead.
                                                    !! However, for callers, Euler angles are more useful and we need to doa full
@@ -43,20 +43,21 @@ module crysp_micro_c
     end type
 
 
-    !> C-compatible counterpart of [[ConstitutiveModel]]. `hardening_model_state` holds the model ID and the state specific to the
-    !> concrete model, as produced by its `serialize`.
-    type, bind(C):: ConstitutiveModel_C
+    !> C-compatible counterpart of [[Phase]]. `hardening_model_state` holds the model ID and the state specific to the
+    !> concrete model, as produced by its `serialize`. The Taylor and spin coefficients are not stored: they are rebuilt from
+    !> `deformation_mechanism` on conversion back.
+    type, bind(C):: Phase_C
+        integer(C_INT):: deformation_mechanism !!Little cheat because C interface deviates from Fortran interface here. Useful
+                                               !!because it reduces data size and the deformation_mechanism ID is more informative that the full coefficient matrices to
+                                               !!callers. Ideally, a Fortran wrapper interface type should be provided as well that mirrors this C binding but that is
+                                               !!deemed overkill at the moment.
         type(ModelData_C):: hardening_model_state
-        integer(C_INT):: n_systems
-        type(C_PTR):: taylor_coeffs !! n_systems * 5 * real(C_DOUBLE)
-        type(C_PTR):: spin_coeffs   !! n_systems * 3 * real(C_DOUBLE)
-        integer(C_INT), dimension(5):: basis
     end type
 
     !> See [[crysp_utils_c]].
     interface assignment(=)
         module procedure phase_data_from_c, &
-                         cm_to_c, cm_from_c, &
+                         phase_to_c, phase_from_c, &
                          hard_stat_to_c, hard_stat_from_c, &
                          grain_to_c, grain_from_c, &
                          slip_system_descriptor_to_c
@@ -67,7 +68,7 @@ module crysp_micro_c
         module procedure hard_stat_c_destroy, &
                          grain_c_destroy, &
                          phase_data_c_destroy, &
-                         cm_c_destroy
+                         phase_c_destroy
     end interface
 contains
 
@@ -117,44 +118,35 @@ contains
         phase_data%orientations = real(orientations, DP)
     end subroutine
 
-    !> Convert a constitutive model to its C-compatible counterpart.
+    !> Convert a phase to its C-compatible counterpart.
     !>
-    !> Not `pure`: the coefficients and the serialized state are malloc'ed.
-    subroutine cm_to_c(cm_c, cm)
-        type(ConstitutiveModel_C), intent(out):: cm_c
-        class(ConstitutiveModel), intent(in):: cm
+    !> Not `pure`: the serialized state is malloc'ed.
+    subroutine phase_to_c(ph_c, ph)
+        type(Phase_C), intent(out):: ph_c
+        type(Phase), intent(in):: ph
 
-        integer:: n_systems
-        real(C_DOUBLE), dimension(:,:), pointer:: ptr
-
-        cm_c%hardening_model_state = ModelData(cm%id, cm%serialize())
-        n_systems = size(cm%taylor_coeffs,2)
-        cm_c%n_systems = int(n_systems, C_INT)
-        cm_c%taylor_coeffs = malloc(int(5 * n_systems, C_SIZE_T) * c_sizeof(0._C_DOUBLE))
-        call c_f_pointer(cm_c%taylor_coeffs, ptr, [5,n_systems])
-        ptr = real(cm%taylor_coeffs, C_DOUBLE)
-        cm_c%spin_coeffs = malloc(int(3 * n_systems, C_SIZE_T) * c_sizeof(0._C_DOUBLE))
-        call c_f_pointer(cm_c%spin_coeffs, ptr, [3,n_systems])
-        ptr = real(cm%spin_coeffs, C_DOUBLE)
-        cm_c%basis = int(cm%basis,C_INT)
+        ph_c%deformation_mechanism = int(ph%deformation_mechanism, C_INT)
+        ph_c%hardening_model_state = ModelData(ph%model%id, ph%model%serialize())
     end subroutine
 
-    !> Restore a constitutive model from its C-compatible counterpart.
-    subroutine cm_from_c(cm, cm_c)
-        class(ConstitutiveModel), intent(inout):: cm
-        type(ConstitutiveModel_C), intent(in):: cm_c
+    !> Restore a phase from its C-compatible counterpart. The concrete model is allocated from the ID in
+    !> `ph_c%hardening_model_state`, its coefficients are rebuilt from `ph_c%deformation_mechanism` and its state is deserialized.
+    subroutine phase_from_c(ph, ph_c)
+        type(Phase), intent(out):: ph
+        type(Phase_C), intent(in):: ph_c
 
-        real(C_DOUBLE), dimension(:,:), pointer:: ptr
+        integer, allocatable:: miller_indices(:,:,:)
+        type(Status):: stat
         type(ModelData):: model_data
 
-        call c_f_pointer(cm_c%taylor_coeffs, ptr, [5, int(cm_c%n_systems)])
-        cm%taylor_coeffs = real(ptr, DP)
-        call c_f_pointer(cm_c%spin_coeffs, ptr, [3, int(cm_c%n_systems)])
-        cm%spin_coeffs = real(ptr, DP)
-        cm%basis = int(cm_c%basis)
-
-        model_data = cm_c%hardening_model_state
-        call cm%deserialize(model_data%parameters)
+        !`ph_c` is assumed to be valid, so the lookups cannot fail and their status is ignored.
+        stat = micro_get_miller_indices(int(ph_c%deformation_mechanism), miller_indices)
+        ph%deformation_mechanism = int(ph_c%deformation_mechanism)
+        model_data = ph_c%hardening_model_state
+        stat = micro_get_model(model_data%id, ph%model)
+        !Rebuild only the coefficients: the concrete init would parse hardening parameters, whose state deserialize restores.
+        call ph%model%init_slip_systems(miller_indices)
+        call ph%model%deserialize(model_data%parameters)
     end subroutine
 
     !> Convert a hardening state to its C-compatible counterpart.
@@ -223,12 +215,10 @@ contains
         call free(phase_data_c%orientations)
     end subroutine
 
-    !> Release the model state and coefficients of a C-compatible constitutive model.
-    subroutine cm_c_destroy(cm_c) bind(C, name='crysp_destroy_constitutive_model')
-        type(ConstitutiveModel_C), intent(in):: cm_c
+    !> Release the model state of a C-compatible phase.
+    subroutine phase_c_destroy(ph_c) bind(C, name='crysp_destroy_phase')
+        type(Phase_C), intent(in):: ph_c
 
-        call model_data_c_destroy(cm_c%hardening_model_state)
-        call free(cm_c%taylor_coeffs)
-        call free(cm_c%spin_coeffs)
+        call model_data_c_destroy(ph_c%hardening_model_state)
     end subroutine
 end module

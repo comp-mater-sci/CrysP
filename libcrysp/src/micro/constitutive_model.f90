@@ -44,6 +44,7 @@ module crysp_constitutive_model
         integer, dimension(5):: basis                          !! Indices of a set of independent columns of the Taylor coefficient matrix that form a basis in stress-strain space. Useful for many calculations.
     contains
         procedure:: init => cm_init
+        procedure, non_overridable:: init_slip_systems => cm_init_slip_systems !! Build the coefficients from Miller indices.
         procedure:: get_crss => cm_get_crss         !! Get the crss of each slip system
         procedure:: deform => cm_deform             !! Update the hardening state under a given deformation.
         procedure, nopass:: make_hardening_state => cm_make_hardening_state
@@ -57,6 +58,7 @@ module crysp_constitutive_model
     !> homogeneous type, so the concrete model is stored as an allocatable polymorphic component inside this thin wrapper.
     !> This lets an array of `Phase` hold heterogeneous concrete models.
     type:: Phase
+        integer:: deformation_mechanism
         class(ConstitutiveModel), allocatable:: model !! The constitutive model backing the phase
     end type
 
@@ -88,6 +90,17 @@ contains
         !> The params argument is assumed-shape because gfortran cannot statically resolve a call to the type-bound
         !> procedure get_signature() inside an array-specifier when the call is dynamically dispatched on a polymorphic object.
         type(Parameter), dimension(:), intent(in):: params
+
+        call this%init_slip_systems(miller_indices)
+    end subroutine
+
+    !> Build the Taylor and spin coefficients and the basis from the Miller indices of the slip systems.
+    !>
+    !> Separate from [[cm_init]] and non-overridable so that it can be called on a polymorphic model without dispatching to the
+    !> concrete init, which would parse hardening parameters. Used when restoring a model whose state comes from deserialize.
+    subroutine cm_init_slip_systems(this, miller_indices)
+        class(ConstitutiveModel), intent(inout):: this
+        integer, dimension(:,:,:), intent(in):: miller_indices              !! Miller indices of all the slip systems.
 
         integer:: i, &
                   n_systems

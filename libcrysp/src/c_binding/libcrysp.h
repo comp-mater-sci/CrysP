@@ -136,14 +136,11 @@ typedef struct {
     double        *orientations;          /* 3 x n_orientations: Euler angles. */
 } CryspPhaseData;
 
-/* The constitutive model of a phase. */
+/* A phase: its slip systems and the state of its hardening model. */
 typedef struct {
+    int            deformation_mechanism; /* ID of a slip system set, see crysp_get_slip_systems(). */
     CryspModelData hardening_model_state; /* Model ID and model-specific state. */
-    int            n_systems;
-    double        *taylor_coeffs;         /* 5 x n_systems. */
-    double        *spin_coeffs;           /* 3 x n_systems. */
-    int            basis[5];
-} CryspConstitutiveModel;
+} CryspPhase;
 
 /* Hardening state of a grain. Each hardening model keeps the CRSS in whatever form suits it, as part of params. */
 typedef struct {
@@ -153,7 +150,7 @@ typedef struct {
 
 /* A grain. */
 typedef struct {
-    CryspConstitutiveModel *phase;            /* The element of the material's phases backing this grain. */
+    CryspPhase             *phase;            /* The element of the material's phases backing this grain. */
     double                  orientation[3];
     double                  stress_increment;
     CryspHardeningState     hardening_state;
@@ -172,7 +169,7 @@ typedef struct {
 typedef struct {
     CryspModelData          meso_model;  /* Meso model ID and model-specific state. */
     int                     n_phases;
-    CryspConstitutiveModel *phases;      /* List of n_phases. */
+    CryspPhase             *phases;      /* List of n_phases. */
     int                     n_clusters;
     CryspCluster           *clusters;    /* List of n_clusters. */
 } CryspMaterial;
@@ -229,7 +226,7 @@ void crysp_destroy_input(CryspInput *input);
 void crysp_destroy_model_descriptor(CryspModelDescriptor *desc);
 void crysp_destroy_model_data(CryspModelData *model_data);
 void crysp_destroy_phase_data(CryspPhaseData *phase_data);
-void crysp_destroy_constitutive_model(CryspConstitutiveModel *model);
+void crysp_destroy_phase(CryspPhase *phase);
 void crysp_destroy_hardening_state(CryspHardeningState *hardening_state);
 void crysp_destroy_grain(CryspGrain *grain);
 void crysp_destroy_cluster(CryspCluster *cluster);

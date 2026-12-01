@@ -19,7 +19,7 @@ subroutine crysp_test_sizes(sizes) bind(C, name='crysp_test_sizes')
     type(ModelDescriptor_C):: model_desc
     type(ModelData_C):: model_data
     type(PhaseData_C):: phase_data
-    type(ConstitutiveModel_C):: cm
+    type(Phase_C):: cm
     type(HardeningState_C):: hard_stat
     type(Grain_C):: gr
     type(Cluster_C):: clstr
