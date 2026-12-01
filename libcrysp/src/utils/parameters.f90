@@ -175,6 +175,8 @@ contains
         select type (value => param%buffer)
             type is (real(DP))
                 data = value(1,1)
+            type is (integer)
+                data = real(value(1,1), DP)
             class default
                 error stop 'parameters::param_to_real: Parameter is not of correct type'
         end select
@@ -184,11 +186,13 @@ contains
         type(Parameter), intent(in):: param
 
         if (param%rank /= 1) error stop 'parameters::param_to_real_array: Parameter is not an array'
+        if (size(data) /= size(param%buffer,1)) &
+            error stop 'parameters::param_to_real_array: Parameter size does not match destination'
         select type (value => param%buffer)
             type is (real(DP))
-                if (size(data) /= size(value,1)) &
-                    error stop 'parameters::param_to_real_array: Parameter size does not match destination'
                 data = value(:,1)
+            type is (integer)
+                data = real(value(:,1),DP)
             class default
                 error stop 'parameters::param_to_real_array: Parameter is not of correct type'
         end select
@@ -198,11 +202,13 @@ contains
         type(Parameter), intent(in):: param
 
         if (param%rank /= 2) error stop 'parameters::param_to_real_matrix: Parameter is not a matrix'
+        if (any(shape(data) /= shape(param%buffer))) &
+            error stop 'parameters::param_to_real_matrix: Parameter shape does not match destination'
         select type (value => param%buffer)
             type is (real(DP))
-                if (any(shape(data) /= shape(value))) &
-                    error stop 'parameters::param_to_real_matrix: Parameter shape does not match destination'
                 data = value
+            type is (integer)
+                data = real(value, DP)
             class default
                 error stop 'parameters::param_to_real_matrix: Parameter is not of correct type'
         end select
