@@ -7,6 +7,7 @@ module dsh_edge
     use crysp_grain
     use crysp_constitutive_model
     use crysp_parameters
+    use crysp_status
 
     implicit none
     private
@@ -35,11 +36,12 @@ contains
                            "This variant of the model considers only edge dislocations."
     end function
 
-    subroutine dsh_edge_init(this, miller_indices, params)
+    function dsh_edge_init(this, miller_indices, params) result(stat)
         class(ConstitutiveModelDSHEdge), intent(inout):: this
         integer, dimension(:,:,:), intent(in):: miller_indices
         type(Parameter), dimension(:), intent(in):: params
+        type(Status):: stat
 
-        call this%init_common(miller_indices, params, transpose(matmul(CBBNORMAL, normalize(BCC24(:,2, :)))))
-    end subroutine
+        stat = this%init_common(miller_indices, params, transpose(matmul(CBBNORMAL, normalize(BCC24(:,2, :)))))
+    end function
 end module

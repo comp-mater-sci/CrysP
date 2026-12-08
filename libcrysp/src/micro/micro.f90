@@ -207,7 +207,8 @@ contains
             stat = micro_get_miller_indices(phase_data(i)%deformation_mechanism, miller_indices)
             if (failed(stat)) return
             phases(i)%deformation_mechanism = phase_data(i)%deformation_mechanism
-            call phases(i)%model%init(miller_indices, phase_data(i)%model%parameters)
+            stat = phases(i)%model%init(miller_indices, phase_data(i)%model%parameters)
+            if (failed(stat)) return
 
             initial_state = phases(i)%model%make_hardening_state()
             stat = phases(i)%model%init_hardening_state(initial_state)

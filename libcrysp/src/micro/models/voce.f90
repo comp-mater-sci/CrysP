@@ -102,10 +102,11 @@ contains
     end function
 
     !> See [[ConstitutiveModel:init]]
-    subroutine voce_init(this, miller_indices, params)
+    function voce_init(this, miller_indices, params) result(stat)
         class(ConstitutiveModelVoce), intent(inout):: this
         integer, dimension(:,:,:), intent(in):: miller_indices
         type(Parameter), dimension(:), intent(in):: params
+        type(Status):: stat
 
         !Local variables
         real(DP):: THT, &
@@ -113,7 +114,8 @@ contains
                    TAUT, &
                    THIII1
 
-        call this%ConstitutiveModel%init(miller_indices, params)
+        stat = this%ConstitutiveModel%init(miller_indices, params)
+        if (failed(stat)) return
 
         !Parse the hardening parameters
         this%stages(1)%T1 = params(1)
@@ -128,7 +130,7 @@ contains
         TAUT = this%stages(1)%TS - (this%stages(1)%TS-this%stages(1)%T1) * exp(-this%stages(1)%TH*this%transition_slip/this%stages(1)%TS)
         this%stages(2)%TH = THT / (1.D0-TAUT/this%stages(2)%TS)
         this%stages(2)%T1 = this%stages(2)%TS + (TAUT-this%stages(2)%TS) * exp(this%stages(2)%TH*this%transition_slip/this%stages(2)%TS)
-    end subroutine
+    end function
 
     !> See [[ConstitutiveModel:get_crss]]
     function voce_get_crss(this, hard_stat, crss) result(stat)

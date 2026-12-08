@@ -81,18 +81,20 @@ contains
     end function
 
     !> See [[ConstitutiveModel:init]]
-    subroutine hs_init(this, miller_indices, params)
+    function hs_init(this, miller_indices, params) result(stat)
         class(ConstitutiveModelHockettSherby), intent(inout):: this
         integer, dimension(:,:,:), intent(in):: miller_indices
         type(Parameter), dimension(:), intent(in):: params
+        type(Status):: stat
 
-        call this%ConstitutiveModel%init(miller_indices, params)
+        stat = this%ConstitutiveModel%init(miller_indices, params)
+        if (failed(stat)) return
 
         this%tau_0 =   params(1)
         this%tau_sat = params(2)
         this%b =       params(3)
         this%n =       params(4)
-    end subroutine
+    end function
 
     !> See [[ConstitutiveModel:get_crss]]
     function hs_get_crss(this, hard_stat, crss) result(stat)

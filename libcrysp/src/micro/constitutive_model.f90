@@ -84,15 +84,16 @@ contains
     !> Basic iniitialization common to all constitutive models.
     !>
     !> Initializes taylor and spin coefficients.
-    subroutine cm_init(this, miller_indices, params)
+    function cm_init(this, miller_indices, params) result(stat)
         class(ConstitutiveModel), intent(inout):: this
         integer, dimension(:,:,:), intent(in):: miller_indices              !! Miller indices of all the slip systems.
         !> The params argument is assumed-shape because gfortran cannot statically resolve a call to the type-bound
         !> procedure get_signature() inside an array-specifier when the call is dynamically dispatched on a polymorphic object.
         type(Parameter), dimension(:), intent(in):: params
+        type(Status):: stat
 
         call this%init_slip_systems(miller_indices)
-    end subroutine
+    end function
 
     !> Build the Taylor and spin coefficients and the basis from the Miller indices of the slip systems.
     !>
